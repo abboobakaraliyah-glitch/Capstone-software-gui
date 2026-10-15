@@ -7,7 +7,7 @@ class LaserEngraverGUI:
     def __init__(self, root):
         self.root = root
         root.title('Laser Engraver - Prototype')
-        root.geometry('900x640')
+        root.geometry('950x730')
         self.original = None
         self.preview_photo = None
         self.commands = []
@@ -19,36 +19,77 @@ class LaserEngraverGUI:
         self.power = tk.StringVar(value='255')
         self.resolution = tk.StringVar(value='0.5')
         self.status = tk.StringVar(value='Upload a PNG to begin')
-        self.time_left = tk.StringVar(value='Time remaining: --:--')
+        self.time_left = tk.StringVar(value='✦ Estimated wait time: --:-- (simulation only)')
 
-        main = ttk.Frame(root, padding=16)
+        # Midnight-blue + violet palette; Trebuchet MS gives a friendly, rounded feel.
+        bg = '#0B1230'
+        panel = '#172044'
+        input_bg = '#25305B'
+        text = '#F4F0FF'
+        muted = '#B9B5D8'
+        purple = '#A78BFA'
+        cyan = '#67E8F9'
+        font = 'Trebuchet MS'
+        root.configure(bg=bg)
+        style = ttk.Style(root)
+        style.theme_use('clam')
+        style.configure('App.TFrame', background=bg)
+        style.configure('Panel.TLabelframe', background=panel, bordercolor='#414075', relief='flat')
+        style.configure('Panel.TLabelframe.Label', background=panel, foreground=purple,
+                        font=(font, 12, 'bold'))
+        style.configure('Panel.TLabel', background=panel, foreground=text, font=(font, 10))
+        style.configure('Muted.TLabel', background=panel, foreground=muted, font=(font, 10))
+        style.configure('App.TLabel', background=bg, foreground=text, font=(font, 11))
+        style.configure('Title.TLabel', background=bg, foreground=text, font=(font, 23, 'bold'))
+        style.configure('ETA.TLabel', background=bg, foreground=cyan, font=(font, 12, 'bold'))
+        style.configure('Purple.TButton', background='#7253C9', foreground='white',
+                        borderwidth=0, padding=(12, 9), font=(font, 10, 'bold'))
+        style.map('Purple.TButton', background=[('active', '#9375E8'), ('pressed', '#6040BA')])
+        style.configure('Blue.TButton', background='#274C87', foreground='white',
+                        borderwidth=0, padding=(12, 9), font=(font, 10, 'bold'))
+        style.map('Blue.TButton', background=[('active', '#3767AE')])
+        style.configure('Dark.TEntry', fieldbackground=input_bg, foreground=text,
+                        bordercolor='#50558B', insertcolor=text, padding=5,
+                        font=(font, 10))
+        style.configure('Violet.Horizontal.TProgressbar', background=purple,
+                        troughcolor='#25305B', borderwidth=0, thickness=18)
+
+        main = ttk.Frame(root, padding=18, style='App.TFrame')
         main.pack(fill='both', expand=True)
-        ttk.Label(main, text='Laser Engraver Control', font=('Arial', 20, 'bold')).pack(anchor='w', pady=(0, 12))
-        body = ttk.Frame(main)
+        ttk.Label(main, text='✦  Laser Engraver Studio', style='Title.TLabel').pack(anchor='w', pady=(0, 15))
+        body = ttk.Frame(main, style='App.TFrame')
         body.pack(fill='both', expand=True)
-        left = ttk.LabelFrame(body, text='Settings', padding=12)
-        left.pack(side='left', fill='y', padx=(0, 12))
-        ttk.Button(left, text='Upload PNG', command=self.upload).pack(fill='x', pady=(0, 12))
+        left = ttk.LabelFrame(body, text='✦  Design settings', padding=15, style='Panel.TLabelframe')
+        left.pack(side='left', fill='y', padx=(0, 14))
+        ttk.Button(left, text='＋  Upload PNG', command=self.upload, style='Purple.TButton').pack(fill='x', pady=(0, 13))
         for label, var in [('Width (mm)', self.width), ('Height (mm)', self.height),
                            ('Feed rate (mm/min)', self.feed), ('Max laser power (S)', self.power),
                            ('Pixel pitch (mm)', self.resolution)]:
-            ttk.Label(left, text=label).pack(anchor='w')
-            ttk.Entry(left, textvariable=var, width=24).pack(fill='x', pady=(2, 9))
-        ttk.Button(left, text='Update Preview', command=self.update_preview).pack(fill='x', pady=4)
-        ttk.Button(left, text='Export G-code (.gcode)', command=self.export).pack(fill='x', pady=4)
-        ttk.Button(left, text='Simulate Engraving', command=self.simulate).pack(fill='x', pady=4)
-        ttk.Button(left, text='Stop Simulation', command=self.stop).pack(fill='x', pady=4)
-        ttk.Button(left, text='Exit', command=self.close).pack(fill='x', pady=(22, 0))
-        right = ttk.LabelFrame(body, text='Grayscale engraving preview', padding=12)
+            ttk.Label(left, text=label, style='Panel.TLabel').pack(anchor='w')
+            ttk.Entry(left, textvariable=var, width=25, style='Dark.TEntry').pack(fill='x', pady=(3, 10))
+        for label, callback, button_style in [
+            ('✧  Update Preview', self.update_preview, 'Blue.TButton'),
+            ('⇩  Export G-code', self.export, 'Purple.TButton'),
+            ('▶  Simulate Engraving', self.simulate, 'Purple.TButton'),
+            ('■  Stop Simulation', self.stop, 'Blue.TButton'),
+            ('Exit', self.close, 'Blue.TButton')
+        ]:
+            ttk.Button(left, text=label, command=callback, style=button_style).pack(fill='x', pady=4)
+        right = ttk.LabelFrame(body, text='✧  Grayscale engraving preview',
+                               padding=14, style='Panel.TLabelframe')
         right.pack(side='left', fill='both', expand=True)
-        self.image_label = ttk.Label(right, text='Upload a PNG image to see a preview', anchor='center')
+        self.image_label = ttk.Label(right, text='Upload a PNG to see your design ✨',
+                                     anchor='center', style='Muted.TLabel')
         self.image_label.pack(fill='both', expand=True)
-        self.dim_label = ttk.Label(right, text='')
-        self.dim_label.pack(pady=5)
-        ttk.Label(main, textvariable=self.status).pack(anchor='w', pady=(12, 3))
-        self.progress = ttk.Progressbar(main, mode='determinate', maximum=100)
-        self.progress.pack(fill='x')
-        ttk.Label(main, textvariable=self.time_left).pack(anchor='w', pady=5)
+        self.dim_label = ttk.Label(right, text='', style='Panel.TLabel')
+        self.dim_label.pack(pady=7)
+        ttk.Label(main, textvariable=self.status, style='App.TLabel').pack(anchor='w', pady=(14, 6))
+        # The estimated wait time intentionally appears ABOVE the loading bar.
+        self.eta_label = ttk.Label(main, textvariable=self.time_left, style='ETA.TLabel')
+        self.eta_label.pack(anchor='w', pady=(0, 8))
+        self.progress = ttk.Progressbar(main, mode='determinate', maximum=100,
+                                        style='Violet.Horizontal.TProgressbar')
+        self.progress.pack(fill='x', pady=(0, 5))
         root.protocol('WM_DELETE_WINDOW', self.close)
 
     def upload(self):
@@ -147,13 +188,13 @@ class LaserEngraverGUI:
     def tick(self):
         if self.step >= self.total_seconds:
             self.progress['value'] = 100
-            self.time_left.set('Simulation complete')
+            self.time_left.set('✦ Simulation complete!')
             self.status.set('Simulation complete — no commands sent to hardware')
             self.progress_after = None
             return
         self.progress['value'] = self.step / self.total_seconds * 100
         remaining = self.total_seconds - self.step
-        self.time_left.set(f'Simulated time remaining: {remaining // 60:02d}:{remaining % 60:02d}')
+        self.time_left.set(f'✦ Estimated wait time: {remaining // 60:02d}:{remaining % 60:02d} (simulation)')
         self.step += 1
         self.progress_after = self.root.after(1000, self.tick)
 
