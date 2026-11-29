@@ -1,0 +1,376 @@
+/**
+ * Light Lane — website application controller.
+ *
+ * This file owns the user interface, material profiles and simulation.
+ * gcode.js owns image processing and prototype toolpath generation.
+ * serial.js owns the USB permission placeholder (no hardware transmission).
+ */
+import {
+  calculateTargetZ,
+  drawPreview,
+  generatePrototypeGcode,
+  processImage
+} from "./gcode.js";
+import { selectSerialPort } from "./serial.js";
+
+/** Convenience accessor for elements with unique IDs. */
+const element = (id) => document.getElementById(id);
+const numberValue = (id) => Number(element(id).value);
+
+const STORAGE_KEY = "lightlane_materials_v2";
+const DEFAULT_MATERIALS = [
+  { name: "Birch plywood · 3 mm", thickness: 3, offset: 0 },
+  { name: "Acrylic · 5 mm", thickness: 5, offset: 0 }
+];
+
+// State is kept separate from DOM controls so event handlers stay simple.
+const state = {
+  image: null,
+  processed: null,
+  gcode: null,
+  selectedView: "all",
+  simulationTimer: null,
+  materials: loadMaterials()
+};
+
+function log(message) {
+  const timestamp = new Date().toLocaleTimeString();
+  const logArea = element("activityLog");
+  logArea.textContent = `[${timestamp}] ${message}\n${logArea.textContent}`.slice(0, 2500);
+}
+
+/** Read saved material profiles, falling back to demonstration examples. */
+function loadMaterials() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    if (Array.isArray(saved)) {
+      return saved.filter((item) =>
+        item && typeof item.name === "string" &&
+        Number.isFinite(item.thickness) && Number.isFinite(item.offset)
+      );
+    }
+  } catch {
+    // Browsers may block localStorage in restricted/private contexts.
+  }
+  return DEFAULT_MATERIALS.map((material) => ({ ...material }));
+}
+
+function saveMaterialsToBrowser() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state.materials));
+  } catch {
+    log("Material profiles could not be saved in this browser.");
+  }
+}
+
+/** Refresh dropdown options without injecting material names as HTML. */
+function renderMaterials(selectedIndex = 0) {
+  const dropdown = element("materialSelect");
+  dropdown.replaceChildren();
+
+  state.materials.forEach((material, index) => {
+    const option = document.createElement("option");
+    option.value = String(index);
+    option.textContent = material.name;
+    dropdown.append(option);
+  });
+
+  if (state.materials.length === 0) {
+    const option = document.createElement("option");
+    option.textContent = "Custom material";
+    option.value = "";
+    dropdown.append(option);
+  } else {
+    dropdown.value = String(selectedIndex);
+    applySelectedMaterial();
+  }
+  updateFocus();
+}
+
+function applySelectedMaterial() {
+  const material = state.materials[Number(element("materialSelect").value)];
+  if (!material) return;
+
+  element("thicknessInput").value = material.thickness;
+  element("offsetInput").value = material.offset;
+  updateFocus();
+}
+
+function addMaterial() {
+  const name = element("materialName").value.trim();
+  const thickness = numberValue("thicknessInput");
+  const offset = numberValue("offsetInput");
+
+  if (!name || name.length > 80) {
+    alert("Enter a material name between 1 and 80 characters.");
+    return;
+  }
+  if (!Number.isFinite(thickness) || thickness < 0 || !Number.isFinite(offset)) {
+    alert("Enter a valid material thickness and focus offset.");
+    return;
+  }
+
+  const existingIndex = state.materials.findIndex(
+    (material) => material.name.toLowerCase() === name.toLowerCase()
+  );
+  const newMaterial = { name, thickness, offset };
+  let selectedIndex = existingIndex;
+
+  if (existingIndex >= 0) {
+    state.materials[existingIndex] = newMaterial;
+  } else {
+    state.materials.push(newMaterial);
+    selectedIndex = state.materials.length - 1;
+  }
+
+  saveMaterialsToBrowser();
+  renderMaterials(selectedIndex);
+  element("materialName").value = "";
+  log(`Saved material: ${name}`);
+}
+
+function deleteMaterial() {
+  const index = Number(element("materialSelect").value);
+  const material = state.materials[index];
+  if (!material || !confirm(`Delete ${material.name}?`)) return;
+
+  state.materials.splice(index, 1);
+  saveMaterialsToBrowser();
+  renderMaterials();
+  log(`Deleted material: ${material.name}`);
+}
+
+/** Compute a proposed Z coordinate; no actual machine movement occurs. */
+function updateFocus() {
+  try {
+    const target = calculateTargetZ(
+      numberValue("referenceZInput"),
+      numberValue("thicknessInput"),
+      numberValue("offsetInput")
+    );
+    element("targetZInput").value = target.toFixed(2);
+  } catch {
+    element("targetZInput").value = "Invalid";
+  }
+  invalidateGcode();
+}
+
+function readImageSettings() {
+  return {
+    widthMm: numberValue("widthInput"),
+    heightMm: numberValue("heightInput"),
+    spacingMm: numberValue("stepInput"),
+    maxPasses: numberValue("passesInput"),
+    contrast: numberValue("contrastInput")
+  };
+}
+
+/** The image is loaded locally: no image is uploaded to a server. */
+async function loadImage(file) {
+  if (!file) return;
+  if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+    alert("Please select a PNG, JPG, or WebP image.");
+    return;
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  const image = new Image();
+
+  try {
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = () => reject(new Error("Unable to decode image."));
+      image.src = objectUrl;
+    });
+
+    state.image = image;
+    element("imageInfo").textContent = `${image.naturalWidth} × ${image.naturalHeight} px`;
+    element("emptyMessage").hidden = true;
+    reprocessImage();
+    log(`Loaded image: ${file.name}`);
+  } catch (error) {
+    alert(error.message);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+function invalidateGcode() {
+  state.gcode = null;
+  element("downloadButton").disabled = true;
+  element("gcodeInfo").textContent = "Settings changed; generate new G-code.";
+}
+
+/** Rebuild the grayscale depth map whenever an image setting changes. */
+function reprocessImage() {
+  if (!state.image) return;
+
+  try {
+    state.processed = processImage(state.image, readImageSettings());
+    const data = state.processed;
+    element("sizeInfo").textContent = `${data.widthMm} × ${data.heightMm} mm`;
+    element("imageStats").textContent = `${data.columns} × ${data.rows} samples · ${data.maxPasses} passes`;
+    renderLayerButtons();
+    renderPreview();
+    invalidateGcode();
+    element("footerStatus").textContent = "Preview ready · hardware control disabled";
+  } catch (error) {
+    log(`Image settings error: ${error.message}`);
+    element("imageStats").textContent = error.message;
+    state.processed = null;
+    invalidateGcode();
+  }
+}
+
+function renderPreview() {
+  if (!state.processed) return;
+  drawPreview(element("previewCanvas"), state.processed, state.selectedView);
+
+  document.querySelectorAll("[data-view]").forEach((button) => {
+    button.classList.toggle("selected", button.dataset.view === String(state.selectedView));
+  });
+}
+
+/** Create a button and coverage statistic for each cumulative pass. */
+function renderLayerButtons() {
+  const container = element("layerButtons");
+  container.replaceChildren();
+  const data = state.processed;
+
+  for (let pass = 1; pass <= data.maxPasses; pass += 1) {
+    const coveragePercent = 100 * data.passCounts[pass - 1] / data.pixelCount;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = `Pass ${pass} · ${coveragePercent.toFixed(1)}% of pixels`;
+    button.addEventListener("click", () => {
+      state.selectedView = pass;
+      renderPreview();
+    });
+    container.append(button);
+  }
+}
+
+function buildGcode() {
+  if (!state.processed) {
+    alert("Upload an image before generating G-code.");
+    return;
+  }
+
+  try {
+    state.gcode = generatePrototypeGcode(state.processed, {
+      power: numberValue("powerInput"),
+      feed: numberValue("feedInput"),
+      travel: numberValue("travelInput"),
+      zFeed: numberValue("zFeedInput"),
+      targetZ: calculateTargetZ(
+        numberValue("referenceZInput"),
+        numberValue("thicknessInput"),
+        numberValue("offsetInput")
+      )
+    });
+
+    element("downloadButton").disabled = false;
+    element("gcodeInfo").textContent = `${state.gcode.lineCount.toLocaleString()} lines · ${state.gcode.engravedPixels.toLocaleString()} pixel-pass operations`;
+    log("Generated prototype G-code. Hardware execution remains disabled.");
+  } catch (error) {
+    alert(error.message);
+    log(`G-code error: ${error.message}`);
+  }
+}
+
+function downloadGcode() {
+  if (!state.gcode) return;
+  const blob = new Blob([state.gcode.text], { type: "text/plain" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "light-lane-prototype.gcode";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** UI-only timer. It does not estimate or report real machine progress. */
+function stopSimulation() {
+  if (state.simulationTimer !== null) {
+    clearInterval(state.simulationTimer);
+    state.simulationTimer = null;
+    element("progressLabel").textContent = "Simulation stopped";
+    log("Stopped simulated job.");
+  }
+}
+
+function startSimulation() {
+  if (!state.processed) {
+    alert("Upload an image to run the simulation.");
+    return;
+  }
+
+  stopSimulation();
+  let progress = 0;
+  element("progressBar").style.width = "0%";
+  element("progressLabel").textContent = "Simulating · 0%";
+  log("Started UI-only simulation. No commands sent.");
+
+  state.simulationTimer = setInterval(() => {
+    progress = Math.min(100, progress + 2);
+    element("progressBar").style.width = `${progress}%`;
+    element("progressLabel").textContent = `Simulating · ${progress}%`;
+
+    if (progress === 100) {
+      clearInterval(state.simulationTimer);
+      state.simulationTimer = null;
+      element("progressLabel").textContent = "Simulation complete · 100%";
+      log("Simulation completed.");
+    }
+  }, 100);
+}
+
+/** Select a port only; do not open it or transmit any commands. */
+async function chooseUsbPort() {
+  try {
+    await selectSerialPort();
+    element("connectionStatus").textContent = "Port selected · transmission disabled";
+    log("Serial port selected. No connection opened and no data transmitted.");
+  } catch (error) {
+    log(`USB selection: ${error.message}`);
+  }
+}
+
+function wireEvents() {
+  element("imageInput").addEventListener("change", (event) => {
+    loadImage(event.target.files[0]);
+  });
+
+  ["widthInput", "heightInput", "stepInput", "passesInput", "contrastInput"].forEach((id) => {
+    element(id).addEventListener("input", reprocessImage);
+  });
+
+  ["powerInput", "feedInput", "travelInput", "zFeedInput"].forEach((id) => {
+    element(id).addEventListener("input", invalidateGcode);
+  });
+
+  ["referenceZInput", "thicknessInput", "offsetInput"].forEach((id) => {
+    element(id).addEventListener("input", updateFocus);
+  });
+
+  element("materialSelect").addEventListener("change", applySelectedMaterial);
+  element("saveMaterialButton").addEventListener("click", addMaterial);
+  element("deleteMaterialButton").addEventListener("click", deleteMaterial);
+  element("generateButton").addEventListener("click", buildGcode);
+  element("downloadButton").addEventListener("click", downloadGcode);
+  element("simulateButton").addEventListener("click", startSimulation);
+  element("stopButton").addEventListener("click", stopSimulation);
+  element("connectButton").addEventListener("click", chooseUsbPort);
+
+  document.querySelectorAll("[data-view]").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.selectedView = button.dataset.view;
+      renderPreview();
+    });
+  });
+}
+
+wireEvents();
+renderMaterials();
+updateFocus();
+log("Application initialized. Controller commands are disabled.");

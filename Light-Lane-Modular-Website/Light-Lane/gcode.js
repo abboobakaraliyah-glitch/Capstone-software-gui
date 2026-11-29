@@ -1,0 +1,232 @@
+/**
+ * Light Lane — image processing and prototype G-code generation.
+ *
+ * This module does NOT communicate with hardware. The generated commands use
+ * an illustrative G-code dialect and MUST be reviewed for your STM32 firmware.
+ */
+
+const MAX_SAMPLES_PER_AXIS = 400;
+
+/** Clamp a numerical value to the inclusive interval [minimum, maximum]. */
+export function clamp(value, minimum, maximum) {
+  return Math.min(maximum, Math.max(minimum, value));
+}
+
+/**
+ * Compute raster sample dimensions from the desired physical workpiece size.
+ * We use the actual resulting sample pitch so that the last pixel remains
+ * within the requested image dimensions.
+ */
+export function getRasterDimensions(widthMm, heightMm, spacingMm) {
+  if (![widthMm, heightMm, spacingMm].every(Number.isFinite)) {
+    throw new Error("Image dimensions and raster spacing must be numbers.");
+  }
+  if (widthMm <= 0 || heightMm <= 0 || widthMm > 300 || heightMm > 300) {
+    throw new Error("Width and height must be between 0 and 300 mm.");
+  }
+  if (spacingMm < 0.1 || spacingMm > 2) {
+    throw new Error("Raster spacing must be between 0.1 and 2 mm.");
+  }
+
+  const columns = Math.min(MAX_SAMPLES_PER_AXIS, Math.max(1, Math.ceil(widthMm / spacingMm)));
+  const rows = Math.min(MAX_SAMPLES_PER_AXIS, Math.max(1, Math.ceil(heightMm / spacingMm)));
+
+  return {
+    columns,
+    rows,
+    widthMm,
+    heightMm,
+    pitchX: widthMm / columns,
+    pitchY: heightMm / rows
+  };
+}
+
+/**
+ * Sample an image into grayscale pixels and cumulative engraving pass levels.
+ *
+ * A white pixel is level 0. A black pixel is level maxPasses. For example,
+ * with 3 passes, a pixel assigned level 2 is engraved during passes 1 and 2.
+ *
+ * Transparent pixels are composited over white (not black).
+ */
+export function processImage(image, settings) {
+  const geometry = getRasterDimensions(settings.widthMm, settings.heightMm, settings.spacingMm);
+  const maxPasses = clamp(Math.floor(settings.maxPasses), 1, 8);
+  const contrast = settings.contrast / 100;
+
+  const scratch = document.createElement("canvas");
+  scratch.width = geometry.columns;
+  scratch.height = geometry.rows;
+  const context = scratch.getContext("2d", { willReadFrequently: true });
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, scratch.width, scratch.height);
+  context.drawImage(image, 0, 0, scratch.width, scratch.height);
+
+  const rgba = context.getImageData(0, 0, scratch.width, scratch.height).data;
+  const pixelCount = geometry.columns * geometry.rows;
+  const gray = new Uint8Array(pixelCount);
+  const levels = new Uint8Array(pixelCount);
+  const passCounts = new Array(maxPasses).fill(0);
+
+  for (let index = 0; index < pixelCount; index += 1) {
+    const offset = index * 4;
+    const alpha = rgba[offset + 3] / 255;
+    const luminance = (
+      0.2126 * rgba[offset] +
+      0.7152 * rgba[offset + 1] +
+      0.0722 * rgba[offset + 2]
+    );
+
+    const blended = alpha * luminance + (1 - alpha) * 255;
+    const adjusted = clamp(Math.round((blended - 128) * contrast + 128), 0, 255);
+    const darkness = (255 - adjusted) / 255;
+    const level = Math.min(maxPasses, Math.ceil(darkness * maxPasses));
+
+    gray[index] = adjusted;
+    levels[index] = level;
+
+    for (let pass = 1; pass <= level; pass += 1) {
+      passCounts[pass - 1] += 1;
+    }
+  }
+
+  return { ...geometry, maxPasses, gray, levels, passCounts, pixelCount };
+}
+
+/**
+ * Render grayscale, all cumulative passes, or one individual pass.
+ * The color view is a conceptual depth map, NOT an actual depth prediction.
+ */
+export function drawPreview(canvas, processed, selectedView = "all") {
+  const { columns, rows, gray, levels, maxPasses } = processed;
+  canvas.width = columns;
+  canvas.height = rows;
+
+  const context = canvas.getContext("2d");
+  const imageData = context.createImageData(columns, rows);
+
+  for (let index = 0; index < levels.length; index += 1) {
+    let red = 255;
+    let green = 255;
+    let blue = 255;
+
+    if (selectedView === "gray") {
+      red = green = blue = gray[index];
+    } else if (selectedView === "all" && levels[index] > 0) {
+      const fraction = levels[index] / maxPasses;
+      red = Math.round(172 - fraction * 143);
+      green = Math.round(204 - fraction * 154);
+      blue = Math.round(250 - fraction * 140);
+    } else if (typeof selectedView === "number" && levels[index] >= selectedView) {
+      red = 68;
+      green = 114;
+      blue = 206;
+    }
+
+    const pixelOffset = index * 4;
+    imageData.data[pixelOffset] = red;
+    imageData.data[pixelOffset + 1] = green;
+    imageData.data[pixelOffset + 2] = blue;
+    imageData.data[pixelOffset + 3] = 255;
+  }
+
+  context.putImageData(imageData, 0, 0);
+}
+
+/**
+ * Calculate a proposed focal Z position.
+ * Assumption: +Z raises the laser head and the material rests on the bed.
+ * Actual coordinate conventions and clearance must be verified mechanically.
+ */
+export function calculateTargetZ(referenceZ, thicknessMm, focusOffsetMm) {
+  if (![referenceZ, thicknessMm, focusOffsetMm].every(Number.isFinite) || thicknessMm < 0) {
+    throw new Error("Enter valid Z reference, thickness, and focus offset values.");
+  }
+  return referenceZ + thicknessMm + focusOffsetMm;
+}
+
+/** Ensure an entered number is within an explicitly supported prototype range. */
+function requireRange(label, value, minimum, maximum) {
+  if (!Number.isFinite(value) || value < minimum || value > maximum) {
+    throw new Error(`${label} must be between ${minimum} and ${maximum}.`);
+  }
+}
+
+/**
+ * Generate an illustrative, line-by-line raster toolpath.
+ *
+ * Assumptions requiring validation:
+ * - G21/G90 set mm and absolute coordinates.
+ * - G0 is rapid motion; G1 is feed-controlled motion.
+ * - M3 Snnn turns on the laser, M5 turns it off.
+ * - S is in the range 0–1000 (NOT universal).
+ * - No automatic Z motion is included: targetZ is written as a comment only.
+ * - Only the selected image pixels are engraved; each pass repeats darker areas.
+ *
+ * CAUTION: This is not a safe, production-ready toolpath. It has no validated
+ * overscan, acceleration, laser timing, motion limits, or safety interlocks.
+ */
+export function generatePrototypeGcode(processed, settings) {
+  requireRange("Laser power", settings.power, 0, 1000);
+  requireRange("Engraving speed", settings.feed, 10, 10000);
+  requireRange("Travel speed", settings.travel, 10, 10000);
+  requireRange("Z speed", settings.zFeed, 1, 10000);
+  if (!Number.isFinite(settings.targetZ)) {
+    throw new Error("Target Z must be a valid number.");
+  }
+
+  const { columns, rows, levels, pitchX, pitchY, maxPasses } = processed;
+  const lines = [
+    "; Light Lane — PROTOTYPE ONLY — DO NOT RUN ON ENERGIZED LASER",
+    "; Review toolpath, units, axis limits, laser commands and firmware compatibility",
+    `; Raster: ${columns} x ${rows} pixels; ${maxPasses} maximum passes`,
+    `; Proposed focal Z: ${settings.targetZ.toFixed(3)} mm (NOT commanded)`,
+    `; Requested travel speed: ${settings.travel} mm/min (controller G0 speed may differ)`,
+    "G21 ; units: millimetres",
+    "G90 ; absolute positioning",
+    "M5 ; laser off"
+  ];
+
+  let engravedPixels = 0;
+
+  for (let pass = 1; pass <= maxPasses; pass += 1) {
+    lines.push(`; --- PASS ${pass} / ${maxPasses} ---`);
+
+    for (let row = 0; row < rows; row += 1) {
+      // Alternate scan direction to reduce non-engraving return travel.
+      const leftToRight = row % 2 === 0;
+      const start = leftToRight ? 0 : columns - 1;
+      const end = leftToRight ? columns : -1;
+      const increment = leftToRight ? 1 : -1;
+      let laserOn = false;
+
+      for (let column = start; column !== end; column += increment) {
+        const index = row * columns + column;
+        const shouldEngrave = levels[index] >= pass;
+        const x = ((column + 0.5) * pitchX).toFixed(3);
+        const y = ((row + 0.5) * pitchY).toFixed(3);
+
+        if (shouldEngrave) {
+          if (!laserOn) {
+            lines.push(`G0 X${x} Y${y}`);
+            lines.push(`M3 S${Math.round(settings.power)}`);
+            laserOn = true;
+          } else {
+            lines.push(`G1 X${x} Y${y} F${settings.feed}`);
+          }
+          engravedPixels += 1;
+        } else if (laserOn) {
+          lines.push("M5");
+          laserOn = false;
+        }
+      }
+
+      if (laserOn) {
+        lines.push("M5");
+      }
+    }
+  }
+
+  lines.push("M5 ; ensure laser is off", "; End of prototype job");
+  return { text: lines.join("\n") + "\n", lineCount: lines.length, engravedPixels };
+}

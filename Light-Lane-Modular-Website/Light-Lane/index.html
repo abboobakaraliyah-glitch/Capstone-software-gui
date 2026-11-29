@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Light Lane | Laser Studio</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script> 
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">✦ Light <span>Lane</span> <small>LASER STUDIO</small></div>
+      <div class="top-actions">
+        <span class="pill" id="connectionStatus">Simulation · disconnected</span>
+        <button id="connectButton" type="button">Connect USB (inspect only)</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <aside class="sidebar">
+        <section class="panel">
+          <h2>01 · Image &amp; workspace</h2>
+          <label for="imageInput">Upload PNG / JPG / WebP</label>
+          <input id="imageInput" type="file" accept="image/png,image/jpeg,image/webp">
+          <div class="two-columns">
+            <div><label for="widthInput">Width (mm)</label><input id="widthInput" type="number" min="1" max="300" step="0.1" value="80"></div>
+            <div><label for="heightInput">Height (mm)</label><input id="heightInput" type="number" min="1" max="300" step="0.1" value="80"></div>
+          </div>
+          <label for="stepInput">Raster spacing (mm / pixel)</label>
+          <input id="stepInput" type="number" min="0.1" max="2" step="0.1" value="0.5">
+          <p class="hint">Preview sampling is capped at 400 × 400 pixels. Machine limits are not yet verified.</p>
+        </section>
+
+        <section class="panel">
+          <h2>02 · Grayscale layers</h2>
+          <label for="passesInput">Maximum engraving passes</label>
+          <input id="passesInput" type="number" min="1" max="8" step="1" value="3">
+          <label for="contrastInput">Contrast</label>
+          <input id="contrastInput" type="range" min="50" max="200" value="100">
+          <label for="powerInput">Laser power (prototype S value: 0–1000)</label>
+          <input id="powerInput" type="number" min="0" max="1000" value="500">
+          <label for="feedInput">Engraving speed (mm/min)</label>
+          <input id="feedInput" type="number" min="10" max="10000" value="800">
+          <label for="travelInput">Travel speed (mm/min)</label>
+          <input id="travelInput" type="number" min="10" max="10000" value="2000">
+          <p class="hint">Darker pixels receive more passes. Pass count does not guarantee a physical depth.</p>
+        </section>
+
+        <section class="panel">
+          <h2>03 · Material library</h2>
+          <label for="materialSelect">Saved material</label>
+          <select id="materialSelect"></select>
+          <div class="two-columns">
+            <div><label for="thicknessInput">Thickness (mm)</label><input id="thicknessInput" type="number" min="0" step="0.1" value="3"></div>
+            <div><label for="offsetInput">Focus offset (mm)</label><input id="offsetInput" type="number" step="0.1" value="0"></div>
+          </div>
+          <label for="materialName">New material name</label>
+          <input id="materialName" placeholder="e.g. Birch plywood 3 mm">
+          <div class="two-columns">
+            <button id="saveMaterialButton" type="button">Save profile</button>
+            <button id="deleteMaterialButton" type="button">Delete profile</button>
+          </div>
+          <p class="hint">Profiles are saved in this browser only, not shared across laptops.</p>
+        </section>
+      </aside>
+
+      <section class="workspace">
+        <div class="workspace-heading">
+          <h1>Engraving canvas</h1>
+          <div class="pills"><span class="pill" id="imageInfo">No image</span><span class="pill" id="sizeInfo">80 × 80 mm</span></div>
+        </div>
+        <div class="canvas-area">
+          <canvas id="previewCanvas" width="480" height="480" aria-label="Engraving preview"></canvas>
+          <div id="emptyMessage" class="empty-message">✦ Upload an image to preview engraving layers</div>
+        </div>
+        <div class="preview-actions">
+          <div class="legend">White = skip · Light = 1 pass · Darker = more passes</div>
+          <div class="button-row"><button class="selected" data-view="all" type="button">All passes</button><button data-view="gray" type="button">Grayscale</button></div>
+        </div>
+        <section class="panel progress-panel">
+          <div class="spread"><h2>Simulation progress</h2><span id="progressLabel">Idle · 0%</span></div>
+          <div class="progress-track"><div id="progressBar"></div></div>
+          <div class="two-columns"><button id="simulateButton" type="button">▶ Simulate job</button><button id="stopButton" type="button">■ Stop simulation</button></div>
+        </section>
+      </section>
+
+      <aside class="sidebar right-sidebar">
+        <section class="panel">
+          <h2>04 · Pass breakdown</h2>
+          <div id="layerButtons" class="layer-buttons"><p class="hint">Upload an image to see individual passes.</p></div>
+          <p id="imageStats" class="hint">Waiting for image…</p>
+        </section>
+        <section class="panel">
+          <h2>05 · Z-axis focus</h2>
+          <label for="referenceZInput">Reference focal Z at bed (mm)</label>
+          <input id="referenceZInput" type="number" step="0.1" value="30">
+          <label for="zFeedInput">Z travel speed (mm/min)</label>
+          <input id="zFeedInput" type="number" min="1" value="300">
+          <label for="targetZInput">Calculated target Z (mm)</label>
+          <input id="targetZInput" readonly>
+          <p class="hint">Assumes +Z raises the head. Target Z = reference Z + thickness + offset. This must be calibrated to your actual machine.</p>
+        </section>
+        <section class="panel">
+          <h2>06 · Generate &amp; export</h2>
+          <div class="stack">
+            <button id="generateButton" class="primary" type="button">✦ Generate prototype G-code</button>
+            <button id="downloadButton" type="button" disabled>↓ Download .gcode</button>
+            <button type="button" disabled>Send to controller · not implemented</button>
+          </div>
+          <p id="gcodeInfo" class="hint">No G-code generated.</p>
+          <p class="hint warning">Prototype G-code only. Do not operate an energized laser using this output without independent firmware, toolpath and safety validation.</p>
+        </section>
+        <section class="panel"><h2>Activity log</h2><pre id="activityLog" aria-live="polite">Ready. Hardware transmission is disabled.</pre></section>
+      </aside>
+    </main>
+    <footer>Light Lane · browser-based prototype <span id="footerStatus">No image · hardware control disabled</span></footer>
+  </div>
+</body>
+</html>

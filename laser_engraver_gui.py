@@ -1,7 +1,7 @@
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from PIL import Image, ImageTk, ImageOps
-import math
+import math 
 
 class LaserEngraverGUI:
     def __init__(self, root):
