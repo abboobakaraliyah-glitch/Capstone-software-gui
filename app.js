@@ -1,5 +1,5 @@
 /**
- * Light Lane — website application controller.
+ * Light Lane — website application controller. by aliyah
  *
  * This file owns the user interface, material profiles and simulation.
  * gcode.js owns image processing and prototype toolpath generation.
