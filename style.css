@@ -30,8 +30,9 @@ input:focus, select:focus { outline: 2px solid #567fc5; outline-offset: 1px; }
 .topbar { display: flex; align-items: center; justify-content: space-between; padding: 14px 22px; background: #101829; border-bottom: 1px solid var(--border); gap: 12px; }
 .brand {
   display: flex;
+  flex-flow: row nowrap;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   font-size: 22px;
   font-weight: 800;
   letter-spacing: -.04em;
