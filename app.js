@@ -1,5 +1,5 @@
 /**
- * Light Lane — website application controller. by aliyah a
+ * JMO2 - 2.5D Laser Engraver — website application controller. by aliyah a
  *
  * This file owns the user interface, material profiles and simulation.
  * gcode.js owns image processing and prototype toolpath generation.
@@ -284,7 +284,7 @@ function downloadGcode() {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = "light-lane-prototype.gcode";
+  link.download = "jmo2-prototype.gcode";
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

@@ -1,5 +1,5 @@
 /**
- * Light Lane — browser serial connection placeholder.
+ * JMO2 - 2.5D Laser Engraver — browser serial connection placeholder.
  *
  * IMPORTANT: No commands are transmitted to the controller in this version.
  * A future firmware integration must specify protocol framing, acknowledgements,

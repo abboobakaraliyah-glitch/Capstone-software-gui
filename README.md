@@ -1,12 +1,15 @@
-# Light Lane — Modular Web Prototype by Aliyah A.
+# JMO2 - 2.5D Laser Engraver
+
+Modular web prototype by Aliyah A.
 
 A browser-based prototype for a custom STM32-controlled 2.5D laser engraver.
 
 ## Project files
 
 ```text
-Light-Lane/
+Project folder/
 ├── index.html   # Semantic website structure and user controls
+├── logo.svg     # Laser engraving logo and browser favicon
 ├── style.css    # Dark blue / purple responsive styling
 ├── app.js       # UI events, material library, preview and simulation
 ├── gcode.js     # Grayscale pass logic, Z calculation and prototype G-code
@@ -19,7 +22,7 @@ Python packages or minified code are required.
 
 ## Run in VS Code
 
-1. Open the `Light-Lane` folder in VS Code.
+1. Open the project folder in VS Code.
 2. Install the **Live Server** extension (optional but convenient).
 3. Right-click `index.html` and choose **Open with Live Server**.
 4. The browser opens a local URL such as `http://127.0.0.1:5500`.

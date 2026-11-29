@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="25 9 261 261">
+  <rect x="25" y="9" width="261" height="261" rx="24" fill="#fff"/>
+  <!-- Hexagonal frame with a gap for the engraving head. -->
+  <path d="M125 37H97L37 139.5 97 242H214L274 139.5 214 37H186"
+    fill="none" stroke="#221f20" stroke-width="7"/>
+  <!-- Engraving head, beam, and impact spark traced from the supplied logo. -->
+  <path fill="#221f20"
+    d="M134 33.5H177V88H184V101H177V112H181V125H177L161 147
+       158 212 182 184 171 215 201 203 178 222 222 229.5H89
+       L134 222 110 203 141 215 129 184 153 212 150 147 134 125
+       H130V112H134V101H127V88H134Z"/>
+</svg>

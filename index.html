@@ -3,14 +3,18 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Light Lane | Laser Studio</title>
+  <title>JMO2 - 2.5D Laser Engraver</title>
+  <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="stylesheet" href="style.css">
   <script type="module" src="app.js"></script> 
 </head>
 <body>
   <div class="app">
     <header class="topbar">
-      <div class="brand">✦ Light <span>Lane</span> <small>LASER STUDIO</small></div>
+      <div class="brand">
+        <img src="logo.svg" width="32" height="32" alt="">
+        <div><span>JMO2</span> - 2.5D Laser Engraver</div>
+      </div>
       <div class="top-actions">
         <span class="pill" id="connectionStatus">Simulation · disconnected</span>
         <button id="connectButton" type="button">Connect USB (inspect only)</button>
@@ -72,7 +76,7 @@
         </div>
         <div class="canvas-area">
           <canvas id="previewCanvas" width="480" height="480" aria-label="Engraving preview"></canvas>
-          <div id="emptyMessage" class="empty-message">✦ Upload an image to preview engraving layers</div>
+          <div id="emptyMessage" class="empty-message">Upload an image to preview engraving layers</div>
         </div>
         <div class="preview-actions">
           <div class="legend">White = skip · Light = 1 pass · Darker = more passes</div>
@@ -104,7 +108,7 @@
         <section class="panel">
           <h2>06 · Generate &amp; export</h2>
           <div class="stack">
-            <button id="generateButton" class="primary" type="button">✦ Generate prototype G-code</button>
+            <button id="generateButton" class="primary" type="button">Generate prototype G-code</button>
             <button id="downloadButton" type="button" disabled>↓ Download .gcode</button>
             <button type="button" disabled>Send to controller · not implemented</button>
           </div>
@@ -114,7 +118,7 @@
         <section class="panel"><h2>Activity log</h2><pre id="activityLog" aria-live="polite">Ready. Hardware transmission is disabled.</pre></section>
       </aside>
     </main>
-    <footer>Light Lane · browser-based prototype <span id="footerStatus">No image · hardware control disabled</span></footer>
+    <footer>JMO2 - 2.5D Laser Engraver · browser-based prototype <span id="footerStatus">No image · hardware control disabled</span></footer>
   </div>
 </body>
 </html>

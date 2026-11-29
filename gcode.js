@@ -1,5 +1,5 @@
 /**
- * Light Lane — image processing and prototype G-code generation.
+ * JMO2 - 2.5D Laser Engraver — image processing and prototype G-code generation.
  *
  * This module does NOT communicate with hardware. The generated commands use
  * an illustrative G-code dialect and MUST be reviewed for your STM32 firmware.
@@ -177,7 +177,7 @@ export function generatePrototypeGcode(processed, settings) {
 
   const { columns, rows, levels, pitchX, pitchY, maxPasses } = processed;
   const lines = [
-    "; Light Lane — PROTOTYPE ONLY — DO NOT RUN ON ENERGIZED LASER",
+    "; JMO2 - 2.5D Laser Engraver — PROTOTYPE ONLY — DO NOT RUN ON ENERGIZED LASER",
     "; Review toolpath, units, axis limits, laser commands and firmware compatibility",
     `; Raster: ${columns} x ${rows} pixels; ${maxPasses} maximum passes`,
     `; Proposed focal Z: ${settings.targetZ.toFixed(3)} mm (NOT commanded)`,

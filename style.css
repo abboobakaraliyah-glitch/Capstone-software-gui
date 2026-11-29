@@ -1,4 +1,4 @@
-/* Light Lane visual theme. No build tools or CSS frameworks required. */
+/* JMO2 - 2.5D Laser Engraver visual theme. No build tools or CSS frameworks required. */
 :root {
   color-scheme: dark;
   --background: #0a1020;
@@ -28,9 +28,16 @@ input[type="range"] { width: 100%; accent-color: var(--blue); }
 input:focus, select:focus { outline: 2px solid #567fc5; outline-offset: 1px; }
 .app { min-height: 100vh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
 .topbar { display: flex; align-items: center; justify-content: space-between; padding: 14px 22px; background: #101829; border-bottom: 1px solid var(--border); gap: 12px; }
-.brand { font-size: 22px; font-weight: 800; letter-spacing: -.04em; }
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -.04em;
+}
+.brand img { flex: none; }
 .brand span { color: #80b5ff; }
-.brand small { font-size: 10px; font-weight: 600; letter-spacing: .08em; background: #26375d; border-radius: 15px; padding: 5px 8px; vertical-align: middle; }
 .top-actions, .pills, .button-row, .preview-actions, .workspace-heading, .spread { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
 .pill { font-size: 11px; border: 1px solid var(--border); color: #b8c9e5; border-radius: 25px; padding: 7px 10px; }
 .layout { display: grid; grid-template-columns: 285px minmax(330px, 1fr) 300px; min-height: 0; }
