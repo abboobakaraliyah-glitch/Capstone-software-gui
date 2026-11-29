@@ -1,4 +1,4 @@
-# Light Lane — Modular Web Prototype by Aliyah
+# Light Lane — Modular Web Prototype by Aliyah A.
 
 A browser-based prototype for a custom STM32-controlled 2.5D laser engraver.
 
