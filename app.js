@@ -18,6 +18,7 @@ import {
   processImage
 } from "./gcode.js";
 import { createUsbController } from "./controller.js";
+import { createSimulator } from "./simulator.js";
 import { drawWorkspace, getJobGeometry } from "./workspace.js";
 
 /** Convenience accessor for elements with unique IDs. */
@@ -40,10 +41,15 @@ const state = {
   gcode: null,
   focusEstimate: null,
   selectedView: "all",
-  simulationTimer: null,
+  simulationStatus: null,
   materials: loadMaterials(),
   machineSettings: loadMachineSettings()
 };
+
+const simulator = createSimulator({
+  getMachineSettings: () => state.machineSettings,
+  getJob: (id) => id === "current-raster" ? state.processed : undefined
+});
 
 function log(message) {
   const timestamp = new Date().toLocaleTimeString();
@@ -256,7 +262,13 @@ function applyMachineSettings(settings, successMessage) {
 
   renderMachineSettings();
   status.textContent = successMessage;
-  if (previous.workspaceXmm !== validated.workspaceXmm || previous.workspaceYmm !== validated.workspaceYmm) {
+  const workspaceChanged = previous.workspaceXmm !== validated.workspaceXmm || previous.workspaceYmm !== validated.workspaceYmm;
+  if ((workspaceChanged || previous.baudRate !== validated.baudRate) &&
+      state.simulationStatus?.connection === "connected") {
+    runSimulationOperation("disconnect");
+    log("Simulator disconnected after machine settings changed. Reconnect and home to use the new settings.");
+  }
+  if (workspaceChanged) {
     reprocessImage();
   }
 }
@@ -317,13 +329,15 @@ function reprocessImage() {
     }
   } catch (error) {
     errorMessage = error.message;
-    stopSimulation();
+    if (["running", "paused"].includes(state.simulationStatus?.machineState)) {
+      runSimulationOperation("stopJob");
+    }
   }
 
   showJobValidation(errorMessage);
   element("sizeInfo").textContent = job ? `${job.widthMm} × ${job.heightMm} mm` : "Invalid job settings";
   updateGenerateAvailability();
-  element("simulateButton").disabled = !state.processed;
+  updateSimulationControls();
 
   if (state.processed) {
     const data = state.processed;
@@ -447,40 +461,59 @@ function downloadGcode() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** UI-only timer. It does not estimate or report real machine progress. */
-function stopSimulation() {
-  if (state.simulationTimer !== null) {
-    clearInterval(state.simulationTimer);
-    state.simulationTimer = null;
-    element("progressLabel").textContent = "Simulation stopped";
-    log("Stopped simulated job.");
+async function runSimulationOperation(operation, payload = {}) {
+  const result = await simulator.execute({ operation, payload });
+  if (!result.ok) log(`Simulation: ${result.message}`);
+  return result.ok;
+}
+
+function updateSimulationControls() {
+  const status = state.simulationStatus;
+  const mode = status?.machineState ?? "disconnected";
+  const stationary = ["ready", "stopped", "completed"].includes(mode);
+  element("simulationConnectButton").textContent = mode === "disconnected" ? "Connect simulator" : "Disconnect simulator";
+  element("simulationHomeButton").disabled = mode !== "idle" && !stationary;
+  element("simulateButton").disabled = !stationary || !state.processed;
+  element("simulationPauseButton").disabled = mode !== "running" && mode !== "paused";
+  element("simulationPauseButton").textContent = mode === "paused" ? "Resume simulation" : "Pause simulation";
+  element("stopButton").disabled = mode !== "running" && mode !== "paused";
+  element("simulationEmergencyButton").disabled = mode === "disconnected" || mode === "emergency-stopped";
+}
+
+function renderSimulation(status) {
+  const previous = state.simulationStatus?.machineState;
+  state.simulationStatus = status;
+  const mode = status.machineState.replaceAll("-", " ");
+  const detail = status.homingAxis ? ` ${status.homingAxis}` : "";
+  element("progressLabel").textContent = `${mode}${detail} · ${Math.floor(status.jobProgressPercent)}%`;
+  element("progressBar").style.width = `${status.jobProgressPercent}%`;
+  const { x, y, z } = status.positionMm;
+  const mm = (value) => value === null ? "—" : value.toFixed(2);
+  const output = status.laserEnabled ? "on" : "off";
+  element("simulationPosition").textContent =
+    `Virtual position: X ${mm(x)} · Y ${mm(y)} · Z ${mm(z)} mm · Virtual laser ${output}`;
+  const fault = element("simulationFault");
+  fault.textContent = status.faults[0]?.message ?? (status.emergencyStopActive
+    ? "Virtual emergency stop latched. Disconnect and reconnect the simulator to reset it." : "");
+  fault.hidden = !fault.textContent;
+  updateSimulationControls();
+  if (previous && previous !== status.machineState) {
+    log(`Simulator: ${mode}.`);
   }
 }
 
-function startSimulation() {
-  if (!state.processed) {
-    alert("Upload an image to run the simulation.");
-    return;
+async function startSimulation() {
+  if (!state.processed) return;
+  const operations = [
+    ["setLaserPower", { percent: element("powerInput").valueAsNumber }],
+    ["setEngravingSpeed", { mmPerMinute: element("feedInput").valueAsNumber }],
+    ["setTravelSpeed", { mmPerMinute: element("travelInput").valueAsNumber }],
+    ["prepareJob", { jobId: "current-raster" }],
+    ["startJob"]
+  ];
+  for (const [operation, payload] of operations) {
+    if (!await runSimulationOperation(operation, payload)) return;
   }
-
-  stopSimulation();
-  let progress = 0;
-  element("progressBar").style.width = "0%";
-  element("progressLabel").textContent = "Simulating · 0%";
-  log("Started UI-only simulation. No commands sent.");
-
-  state.simulationTimer = setInterval(() => {
-    progress = Math.min(100, progress + 2);
-    element("progressBar").style.width = `${progress}%`;
-    element("progressLabel").textContent = `Simulating · ${progress}%`;
-
-    if (progress === 100) {
-      clearInterval(state.simulationTimer);
-      state.simulationTimer = null;
-      element("progressLabel").textContent = "Simulation complete · 100%";
-      log("Simulation completed.");
-    }
-  }, 100);
 }
 
 /** Select a port only; do not open it or transmit any commands. */
@@ -492,7 +525,7 @@ async function chooseUsbPort() {
 controller.subscribeStatus(({ connection }) => {
   element("connectionStatus").textContent = connection === "port-selected"
     ? "Port selected · controller disconnected"
-    : "Simulation · disconnected";
+    : "USB · controller disconnected";
 });
 
 function wireEvents() {
@@ -540,7 +573,19 @@ function wireEvents() {
   element("copyGcodeButton").addEventListener("click", copyGcode);
   element("downloadButton").addEventListener("click", downloadGcode);
   element("simulateButton").addEventListener("click", startSimulation);
-  element("stopButton").addEventListener("click", stopSimulation);
+  element("stopButton").addEventListener("click", () => runSimulationOperation("stopJob"));
+  element("simulationConnectButton").addEventListener("click", () => {
+    if (state.simulationStatus?.connection === "connected") {
+      runSimulationOperation("disconnect");
+    } else {
+      runSimulationOperation("connect", { baudRate: state.machineSettings.baudRate });
+    }
+  });
+  element("simulationHomeButton").addEventListener("click", () => runSimulationOperation("home"));
+  element("simulationPauseButton").addEventListener("click", () => {
+    runSimulationOperation(state.simulationStatus.machineState === "paused" ? "resumeJob" : "pauseJob");
+  });
+  element("simulationEmergencyButton").addEventListener("click", () => runSimulationOperation("emergencyStop"));
   element("connectButton").addEventListener("click", chooseUsbPort);
 
   document.querySelectorAll("[data-view]").forEach((button) => {
@@ -552,6 +597,8 @@ function wireEvents() {
 }
 
 wireEvents();
+simulator.subscribeStatus(renderSimulation);
+simulator.execute({ operation: "getStatus" }).then(({ data }) => renderSimulation(data));
 renderMachineSettings();
 renderMaterials();
 updateContrast();

@@ -16,7 +16,7 @@
         <div><span>JMO2</span> - 2.5D Laser Engraver</div>
       </div>
       <div class="top-actions">
-        <span class="pill" id="connectionStatus">Simulation · disconnected</span>
+        <span class="pill" id="connectionStatus">USB · controller disconnected</span>
         <button id="connectButton" type="button">Connect USB (inspect only)</button>
       </div>
     </header>
@@ -126,9 +126,18 @@
           <div class="button-row"><button class="selected" data-view="all" type="button">All passes</button><button data-view="gray" type="button">Grayscale</button></div>
         </div>
         <section class="panel progress-panel">
-          <div class="spread"><h2>Simulation progress</h2><span id="progressLabel">Idle · 0%</span></div>
+          <div class="spread"><h2>Simulation only</h2><span id="progressLabel">Disconnected · 0%</span></div>
           <div class="progress-track"><div id="progressBar"></div></div>
-          <div class="two-columns"><button id="simulateButton" type="button" disabled>▶ Simulate job</button><button id="stopButton" type="button">■ Stop simulation</button></div>
+          <p id="simulationPosition" class="hint">Virtual position unavailable</p>
+          <p id="simulationFault" class="hint warning" role="status" hidden></p>
+          <div class="two-columns">
+            <button id="simulationConnectButton" type="button">Connect simulator</button>
+            <button id="simulationHomeButton" type="button" disabled>Home simulator</button>
+            <button id="simulateButton" type="button" disabled>▶ Simulate job</button>
+            <button id="simulationPauseButton" type="button" disabled>Pause simulation</button>
+            <button id="stopButton" type="button" disabled>■ Stop simulation</button>
+            <button id="simulationEmergencyButton" type="button" disabled>Virtual emergency stop</button>
+          </div>
         </section>
       </section>
 

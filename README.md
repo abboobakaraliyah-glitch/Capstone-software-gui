@@ -18,6 +18,8 @@ Project folder/
 ├── gcode.js     # Grayscale pass logic, Z calculation and prototype G-code
 ├── controller.js # Async controller interface, local status and USB inspection
 ├── protocol.js  # Semantic validation and unavailable firmware codec
+├── simulator.js # Virtual machine state, homing and timed raster execution
+├── raster.js    # Shared sample centres and pass traversal
 ├── serial.js    # Web Serial feature detection and port selection
 └── README.md    # Setup, module guide and integration notes
 ```
@@ -52,7 +54,7 @@ correctly if you open the HTML directly as a `file://` URL, so use a local serve
 - Saved material profiles (thickness and focus offset) via browser localStorage
 - Calculated focal Z coordinate, using an explicitly provisional convention
 - Read-only prototype G-code preview with line count, copy and download
-- UI-only simulation progress
+- Browser-only simulated homing, position, job progress and controls
 - Web Serial **port selection only**, with no serial connection or transmission
 
 ## Grayscale and engraving passes
@@ -143,11 +145,36 @@ from unknown values.
 
 `protocol.js` checks the shape of internal operations and payloads. Its wire
 encoding and decoding entry points throw until the firmware contract is agreed.
-Phase 2.8 can implement the same async interface and status subscription in a
-simulated controller. Until then, the existing simulation is a GUI timer.
+The simulator implements the same async interface and status subscription.
 After firmware and safety validation, a physical controller can call a text or
 binary codec and a separately implemented byte transport. Prototype G-code
 compatibility with firmware still requires confirmation.
+
+## Browser simulation
+
+Use **Connect simulator**, **Home simulator**, then **Simulate job**. The USB
+inspection button is independent. The simulator snapshots the workspace on
+connection and the processed raster when preparing a job. Saving changed
+machine settings disconnects the simulator so the next connection can use them.
+
+The simulator starts disconnected, connects idle, and homes Y, X, then Z
+before becoming ready. Virtual home is (0,0,0). An explicit virtual Z
+request can use the simulator-only 0–20 mm range after homing. The focus
+estimate never supplies virtual or physical Z positions.
+
+From ready, a prepared job can run, pause, resume, stop, or complete. Stopped
+and completed sessions can prepare a new job. Disconnect cancels pending
+work. Virtual emergency stop and faults cancel work and require a disconnect
+and reconnect before homing again. The simulated interlock can be exercised
+through the simulator's test input. Closing it never restarts a job.
+
+Simulation and prototype export traverse the same pass cells and sample
+centres. The simulator lazily processes timed travel and engraving segments in
+bounded batches. Progress counts completed pixel-pass operations. Speed
+settings affect travel and engraving time. The model uses constant speed and
+a virtual dwell at the first sample of a run. Blank and zero-power jobs
+complete immediately with the virtual laser off. Browser scheduling, dwell
+and motion estimates are illustrative and require no hardware.
 
 ## Hardware and firmware integration still required
 
@@ -181,7 +208,7 @@ the PCB/firmware team must define and verify:
 - Multiple engraving passes do not map directly to a known physical depth.
 - Raster generation does not implement verified laser timing, overscan,
   acceleration, material thermal limits, soft limits or collision avoidance.
-- The simulation progress bar is illustrative, not tied to real execution.
+- Simulation reports virtual position and progress. Physical telemetry remains unavailable.
 - Material profiles are saved only in the current browser and are not synced.
 - Do not run the generated G-code on an energized laser without independent
   engineering review, calibration, laser-disabled testing and proper hardware

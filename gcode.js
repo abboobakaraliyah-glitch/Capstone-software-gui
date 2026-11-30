@@ -6,6 +6,7 @@
  */
 
 import { getJobGeometry } from "./workspace.js";
+import { rasterPassSamples, samplePositionMm } from "./raster.js";
 
 const MAX_SAMPLES_PER_AXIS = 400;
 
@@ -164,7 +165,7 @@ export function encodePrototypePower(powerPercent) {
 
 /** Keep ordinary three-decimal formatting when it stays within the job. */
 function formatSamplePosition(index, samples, start, end) {
-  const position = Math.min(end, start + ((index + 0.5) / samples) * (end - start));
+  const position = samplePositionMm(index, samples, start, end);
   const rounded = position.toFixed(3);
   if (Number(rounded) >= start && Number(rounded) <= end && !rounded.includes("e")) return rounded;
 
@@ -201,7 +202,7 @@ export function generatePrototypeGcode(processed, settings) {
     throw new Error("Target Z must be a valid number.");
   }
 
-  const { columns, rows, levels, maxPasses } = processed;
+  const { columns, rows, maxPasses } = processed;
   const { xMm, yMm, rightMm, bottomMm } = getJobGeometry(processed, processed);
   const xPositions = Array.from({ length: columns }, (_, index) => formatSamplePosition(index, columns, xMm, rightMm));
   const yPositions = Array.from({ length: rows }, (_, index) => formatSamplePosition(index, rows, yMm, bottomMm));
@@ -223,39 +224,21 @@ export function generatePrototypeGcode(processed, settings) {
   for (let pass = 1; pass <= maxPasses && prototypePower > 0; pass += 1) {
     lines.push(`; --- PASS ${pass} / ${maxPasses} ---`);
 
-    for (let row = 0; row < rows; row += 1) {
-      // Alternate scan direction to reduce non-engraving return travel.
-      const leftToRight = row % 2 === 0;
-      const start = leftToRight ? 0 : columns - 1;
-      const end = leftToRight ? columns : -1;
-      const increment = leftToRight ? 1 : -1;
-      let laserOn = false;
-
-      for (let column = start; column !== end; column += increment) {
-        const index = row * columns + column;
-        const shouldEngrave = levels[index] >= pass;
-        const x = xPositions[column];
-        const y = yPositions[row];
-
-        if (shouldEngrave) {
-          if (!laserOn) {
-            lines.push(`G0 X${x} Y${y}`);
-            lines.push(`M3 S${prototypePower}`);
-            laserOn = true;
-          } else {
-            lines.push(`G1 X${x} Y${y} F${settings.feed}`);
-          }
-          engravedPixels += 1;
-        } else if (laserOn) {
-          lines.push("M5");
-          laserOn = false;
-        }
+    let laserOn = false;
+    for (const { column, row, travelBefore } of rasterPassSamples(processed, pass)) {
+      const x = xPositions[column];
+      const y = yPositions[row];
+      if (travelBefore) {
+        if (laserOn) lines.push("M5");
+        lines.push(`G0 X${x} Y${y}`);
+        lines.push(`M3 S${prototypePower}`);
+      } else {
+        lines.push(`G1 X${x} Y${y} F${settings.feed}`);
       }
-
-      if (laserOn) {
-        lines.push("M5");
-      }
+      laserOn = true;
+      engravedPixels += 1;
     }
+    if (laserOn) lines.push("M5");
   }
 
   lines.push("M5 ; ensure laser is off", "; End of prototype job");
