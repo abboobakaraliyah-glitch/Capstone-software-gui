@@ -53,6 +53,24 @@ correctly if you open the HTML directly as a `file://` URL, so use a local serve
 - UI-only simulation progress
 - Web Serial **port selection only**, with no serial connection or transmission
 
+## Grayscale and engraving passes
+
+Raster sampling uses nearest-neighbour selection so neighbouring dark pixels
+do not bleed into sampled white or transparent background. Fine details may
+be skipped when reducing an image to a coarse raster. The selected samples
+are composited over white before grayscale conversion, so partial transparency
+lightens a sample and fully transparent pixels become white regardless of
+their underlying RGB.
+
+Pure white stays white and receives zero passes at every contrast setting.
+Contrast below 100% compresses other tones toward mid-gray, and contrast above
+100% expands them away from mid-gray, clipping to black or white as needed.
+At 100%, black receives the configured maximum. Pass count is the adjusted
+darkness fraction times the maximum passes, rounded up. A pixel assigned
+three passes appears in passes 1, 2, and 3. The previews, coverage percentages,
+and prototype export use the same processed raster. Pass counts represent
+repetitions and physical engraving depth requires calibration.
+
 ## Machine settings
 
 The default software workspace is 300 × 300 mm, and the default requested

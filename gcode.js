@@ -44,10 +44,8 @@ function sampleGeometry(job, spacingMm) {
 /**
  * Sample an image into grayscale pixels and cumulative engraving pass levels.
  *
- * A white pixel is level 0. A black pixel is level maxPasses. For example,
- * with 3 passes, a pixel assigned level 2 is engraved during passes 1 and 2.
- *
- * Transparent pixels are composited over white (not black).
+ * White stays at level 0 at every contrast. Black reaches maxPasses at
+ * neutral contrast. A pixel at level 2 is included in passes 1 and 2.
  */
 export function processImage(image, settings, machineSettings) {
   const geometry = sampleGeometry(getJobGeometry(settings, machineSettings), settings.spacingMm);
@@ -60,6 +58,9 @@ export function processImage(image, settings, machineSettings) {
   const context = scratch.getContext("2d", { willReadFrequently: true });
   context.fillStyle = "#ffffff";
   context.fillRect(0, 0, scratch.width, scratch.height);
+  // Sample without blending neighbouring pixels into white or clear areas.
+  // Drawing onto the opaque white canvas composites partial alpha once.
+  context.imageSmoothingEnabled = false;
   context.drawImage(image, 0, 0, scratch.width, scratch.height);
 
   const rgba = context.getImageData(0, 0, scratch.width, scratch.height).data;
@@ -70,15 +71,16 @@ export function processImage(image, settings, machineSettings) {
 
   for (let index = 0; index < pixelCount; index += 1) {
     const offset = index * 4;
-    const alpha = rgba[offset + 3] / 255;
-    const luminance = (
-      0.2126 * rgba[offset] +
-      0.7152 * rgba[offset + 1] +
-      0.0722 * rgba[offset + 2]
-    );
-
-    const blended = alpha * luminance + (1 - alpha) * 255;
-    const adjusted = clamp(Math.round((blended - 128) * contrast + 128), 0, 255);
+    const red = rgba[offset];
+    const green = rgba[offset + 1];
+    const blue = rgba[offset + 2];
+    if (red === 255 && green === 255 && blue === 255) {
+      // Preserve the composited background before contrast can darken it.
+      gray[index] = 255;
+      continue;
+    }
+    const luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+    const adjusted = clamp(Math.round((luminance - 128) * contrast + 128), 0, 255);
     const darkness = (255 - adjusted) / 255;
     const level = Math.min(maxPasses, Math.ceil(darkness * maxPasses));
 
