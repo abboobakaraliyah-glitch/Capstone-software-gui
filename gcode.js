@@ -5,6 +5,8 @@
  * an illustrative G-code dialect and MUST be reviewed for your STM32 firmware.
  */
 
+import { DEFAULT_MACHINE_SETTINGS } from "./config.js";
+
 const MAX_SAMPLES_PER_AXIS = 400;
 
 /** Clamp a numerical value to the inclusive interval [minimum, maximum]. */
@@ -17,12 +19,13 @@ export function clamp(value, minimum, maximum) {
  * We use the actual resulting sample pitch so that the last pixel remains
  * within the requested image dimensions.
  */
-export function getRasterDimensions(widthMm, heightMm, spacingMm) {
+export function getRasterDimensions(widthMm, heightMm, spacingMm, machineSettings = DEFAULT_MACHINE_SETTINGS) {
   if (![widthMm, heightMm, spacingMm].every(Number.isFinite)) {
     throw new Error("Image dimensions and raster spacing must be numbers.");
   }
-  if (widthMm <= 0 || heightMm <= 0 || widthMm > 300 || heightMm > 300) {
-    throw new Error("Width and height must be between 0 and 300 mm.");
+  const { workspaceXmm, workspaceYmm } = machineSettings;
+  if (widthMm <= 0 || heightMm <= 0 || widthMm > workspaceXmm || heightMm > workspaceYmm) {
+    throw new Error(`Enter positive job dimensions within the software workspace (${workspaceXmm} mm X × ${workspaceYmm} mm Y).`);
   }
   if (spacingMm < 0.1 || spacingMm > 2) {
     throw new Error("Raster spacing must be between 0.1 and 2 mm.");
@@ -49,8 +52,8 @@ export function getRasterDimensions(widthMm, heightMm, spacingMm) {
  *
  * Transparent pixels are composited over white (not black).
  */
-export function processImage(image, settings) {
-  const geometry = getRasterDimensions(settings.widthMm, settings.heightMm, settings.spacingMm);
+export function processImage(image, settings, machineSettings) {
+  const geometry = getRasterDimensions(settings.widthMm, settings.heightMm, settings.spacingMm, machineSettings);
   const maxPasses = clamp(Math.floor(settings.maxPasses), 1, 8);
   const contrast = settings.contrast / 100;
 

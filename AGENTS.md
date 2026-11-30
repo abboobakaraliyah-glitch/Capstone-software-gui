@@ -84,8 +84,8 @@ These tables conflict in places and are illustrative, not a wire contract. Use m
 
 ## Browser and hosting requirements
 - Preserve static GitHub Pages hosting and local Live Server development.
-- Support Chrome/Edge and Firefox on Linux for non-hardware functionality. Detect Web Serial availability at runtime and display a clear unsupported-browser message.
-- Firefox/Linux hardware communication is a requirement to investigate; a local serial bridge is a possible future approach, not an approved implementation. Do not add a backend or expose a local serial service without explicit approval.
+- Support Chrome/Edge and Firefox on Linux for non-hardware functionality. Firefox desktop 151+ supports Web Serial, including on Linux. Use runtime feature detection and display a clear message when Web Serial is unavailable. [Mozilla Web Serial announcement](https://hacks.mozilla.org/2026/05/web-serial-support-in-firefox/)
+- Verify Firefox/Linux device communication during future hardware integration. A local serial bridge is a possible future approach and requires explicit approval, as does adding a backend or exposing a local serial service.
 
 ## Proposed Phase 2 roadmap (not permission to implement all stages)
 1. Establish project instructions and inspect existing files.

@@ -6,6 +6,12 @@
  * serial.js owns the USB permission placeholder (no hardware transmission).
  */
 import {
+  DEFAULT_MACHINE_SETTINGS,
+  loadMachineSettings,
+  saveMachineSettings,
+  validateMachineSettings
+} from "./config.js";
+import {
   calculateTargetZ,
   drawPreview,
   generatePrototypeGcode,
@@ -30,7 +36,8 @@ const state = {
   gcode: null,
   selectedView: "all",
   simulationTimer: null,
-  materials: loadMaterials()
+  materials: loadMaterials(),
+  machineSettings: loadMachineSettings()
 };
 
 function log(message) {
@@ -165,6 +172,41 @@ function readImageSettings() {
   };
 }
 
+function renderMachineSettings() {
+  const { workspaceXmm, workspaceYmm, baudRate } = state.machineSettings;
+  element("workspaceXInput").value = workspaceXmm;
+  element("workspaceYInput").value = workspaceYmm;
+  element("baudRateInput").value = baudRate;
+  element("widthInput").max = workspaceXmm;
+  element("heightInput").max = workspaceYmm;
+}
+
+/** Apply settings only after validation and successful browser storage. */
+function applyMachineSettings(settings, successMessage) {
+  const status = element("machineSettingsStatus");
+  let validated;
+  try {
+    validated = validateMachineSettings(settings);
+  } catch (error) {
+    status.textContent = error.message;
+    return;
+  }
+
+  const previous = state.machineSettings;
+  try {
+    state.machineSettings = saveMachineSettings(validated);
+  } catch {
+    status.textContent = "Browser storage is unavailable. Machine settings were not saved.";
+    return;
+  }
+
+  renderMachineSettings();
+  status.textContent = successMessage;
+  if (previous.workspaceXmm !== validated.workspaceXmm || previous.workspaceYmm !== validated.workspaceYmm) {
+    reprocessImage();
+  }
+}
+
 /** The image is loaded locally: no image is uploaded to a server. */
 async function loadImage(file) {
   if (!file) return;
@@ -185,7 +227,6 @@ async function loadImage(file) {
 
     state.image = image;
     element("imageInfo").textContent = `${image.naturalWidth} × ${image.naturalHeight} px`;
-    element("emptyMessage").hidden = true;
     reprocessImage();
     log(`Loaded image: ${file.name}`);
   } catch (error) {
@@ -206,8 +247,10 @@ function reprocessImage() {
   if (!state.image) return;
 
   try {
-    state.processed = processImage(state.image, readImageSettings());
+    state.processed = processImage(state.image, readImageSettings(), state.machineSettings);
     const data = state.processed;
+    element("previewCanvas").hidden = false;
+    element("emptyMessage").hidden = true;
     element("sizeInfo").textContent = `${data.widthMm} × ${data.heightMm} mm`;
     element("imageStats").textContent = `${data.columns} × ${data.rows} samples · ${data.maxPasses} passes`;
     renderLayerButtons();
@@ -217,6 +260,12 @@ function reprocessImage() {
   } catch (error) {
     log(`Image settings error: ${error.message}`);
     element("imageStats").textContent = error.message;
+    element("sizeInfo").textContent = "Invalid job dimensions or raster settings";
+    element("footerStatus").textContent = "Preview unavailable · hardware control disabled";
+    element("layerButtons").replaceChildren();
+    element("previewCanvas").hidden = true;
+    element("emptyMessage").textContent = error.message;
+    element("emptyMessage").hidden = false;
     state.processed = null;
     invalidateGcode();
   }
@@ -252,7 +301,7 @@ function renderLayerButtons() {
 
 function buildGcode() {
   if (!state.processed) {
-    alert("Upload an image before generating G-code.");
+    alert(state.image ? element("imageStats").textContent : "Upload an image before generating G-code.");
     return;
   }
 
@@ -337,6 +386,18 @@ async function chooseUsbPort() {
 }
 
 function wireEvents() {
+  element("machineSettingsForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    applyMachineSettings({
+      workspaceXmm: element("workspaceXInput").valueAsNumber,
+      workspaceYmm: element("workspaceYInput").valueAsNumber,
+      baudRate: element("baudRateInput").valueAsNumber
+    }, "Machine settings saved.");
+  });
+  element("restoreMachineDefaults").addEventListener("click", () => {
+    applyMachineSettings(DEFAULT_MACHINE_SETTINGS, "Default machine settings restored.");
+  });
+
   element("imageInput").addEventListener("change", (event) => {
     loadImage(event.target.files[0]);
   });
@@ -371,6 +432,7 @@ function wireEvents() {
 }
 
 wireEvents();
+renderMachineSettings();
 renderMaterials();
 updateFocus();
 log("Application initialized. Controller commands are disabled.");

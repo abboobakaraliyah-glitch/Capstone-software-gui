@@ -10,8 +10,8 @@ let selectedPort = null;
 
 /** Ask the user to select a serial port, without opening it or sending data. */
 export async function selectSerialPort() {
-  if (!("serial" in navigator)) {
-    throw new Error("Web Serial is unavailable. Try desktop Chrome or Edge on localhost or HTTPS.");
+  if (typeof navigator.serial?.requestPort !== "function") {
+    throw new Error("Web Serial is unavailable in this browser or page. Port inspection requires Web Serial on localhost or HTTPS.");
   }
 
   // Browser permission is always initiated by an explicit user action.

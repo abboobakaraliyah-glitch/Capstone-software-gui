@@ -2,7 +2,8 @@
 
 Modular web prototype by Aliyah A.
 
-A browser-based prototype for a custom STM32-controlled 2.5D laser engraver.
+A browser-based prototype for a 2.5D laser engraver with an STM32F103C8T6
+controller and a USB-to-UART bridge.
 
 ## Project files
 
@@ -12,6 +13,7 @@ Project folder/
 ├── logo.svg     # Laser engraving logo and browser favicon
 ├── style.css    # Dark blue / purple responsive styling
 ├── app.js       # UI events, material library, preview and simulation
+├── config.js    # Machine specifications, defaults, validation and storage
 ├── gcode.js     # Grayscale pass logic, Z calculation and prototype G-code
 ├── serial.js    # Web Serial port selection (NO command transmission)
 └── README.md    # Setup, module guide and integration notes
@@ -33,7 +35,7 @@ Alternatively, from the folder run:
 python -m http.server 8000
 ```
 
-Then visit `http://localhost:8000` in Chrome or Edge. ES modules may not load
+Then visit `http://localhost:8000` in Chrome, Edge or Firefox. ES modules may not load
 correctly if you open the HTML directly as a `file://` URL, so use a local server.
 
 ## Current features
@@ -41,6 +43,7 @@ correctly if you open the HTML directly as a `file://` URL, so use a local serve
 - PNG/JPEG/WebP upload, grayscale conversion, contrast adjustment
 - Cumulative depth/pass preview, up to 8 passes, individual pass coverage
 - Adjustable workpiece dimensions and raster spacing
+- Browser-local Machine Settings for the software X/Y workspace and requested baud rate
 - Engraving speed, travel speed and prototype laser power controls
 - Saved material profiles (thickness and focus offset) via browser localStorage
 - Calculated focal Z coordinate, using an explicitly provisional convention
@@ -48,14 +51,22 @@ correctly if you open the HTML directly as a `file://` URL, so use a local serve
 - UI-only simulation progress
 - Web Serial **port selection only**, with no serial connection or transmission
 
+## Machine settings
+
+The default software workspace is 300 × 300 mm, and the default requested
+baud rate is 115200. Use **Save settings** to apply values and **Restore defaults**
+to reset them. The workspace filters job dimensions in the GUI and export
+workflow. The physical travel limits still require verification. The baud rate
+is stored for future integration. The current serial feature only selects a
+port, using runtime Web Serial feature detection.
+
 ## Hardware and firmware integration still required
 
-The custom controller is an STM32F103CBTx with four TMC2209 channels according
-to the supplied schematic. Before actual machine control, the PCB/firmware team
-must define and verify:
+The USB-to-UART interface uses 8 data bits. Before actual machine control,
+the PCB/firmware team must define and verify:
 
-1. USB CDC vs. USB-to-UART connection and any serial settings.
-2. M1–M4 axis mapping, steps/mm, acceleration, travel limits and homing.
+1. Supported baud rates, serial parity and stop bits.
+2. Motor calibration, maximum speeds, acceleration, physical travel limits and homing details.
 3. Firmware G-code dialect, line framing, flow control and acknowledgement.
 4. Laser power signal polarity, PWM frequency, permitted S range and laser-off
    behaviour during startup, reset, motion, pause and disconnect.

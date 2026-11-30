@@ -28,8 +28,8 @@
           <label for="imageInput">Upload PNG / JPG / WebP</label>
           <input id="imageInput" type="file" accept="image/png,image/jpeg,image/webp">
           <div class="two-columns">
-            <div><label for="widthInput">Width (mm)</label><input id="widthInput" type="number" min="1" max="300" step="0.1" value="80"></div>
-            <div><label for="heightInput">Height (mm)</label><input id="heightInput" type="number" min="1" max="300" step="0.1" value="80"></div>
+            <div><label for="widthInput">Width (mm)</label><input id="widthInput" type="number" step="any" value="80"></div>
+            <div><label for="heightInput">Height (mm)</label><input id="heightInput" type="number" step="any" value="80"></div>
           </div>
           <label for="stepInput">Raster spacing (mm / pixel)</label>
           <input id="stepInput" type="number" min="0.1" max="2" step="0.1" value="0.5">
@@ -66,6 +66,24 @@
             <button id="deleteMaterialButton" type="button">Delete profile</button>
           </div>
           <p class="hint">Profiles are saved in this browser only, not shared across laptops.</p>
+        </section>
+
+        <section class="panel">
+          <h2>Machine Settings</h2>
+          <p class="hint" id="machineSettingsHint">Workspace dimensions are software limits for job sizing. Physical travel limits remain unverified. The requested baud rate is saved for reference. Hardware communication is disabled.</p>
+          <form id="machineSettingsForm" aria-describedby="machineSettingsHint" novalidate>
+            <div class="two-columns">
+              <div><label for="workspaceXInput">X workspace (mm)</label><input id="workspaceXInput" type="number" step="any" required></div>
+              <div><label for="workspaceYInput">Y workspace (mm)</label><input id="workspaceYInput" type="number" step="any" required></div>
+            </div>
+            <label for="baudRateInput">Requested baud rate</label>
+            <input id="baudRateInput" type="number" step="1" required>
+            <div class="two-columns">
+              <button type="submit">Save settings</button>
+              <button id="restoreMachineDefaults" type="button">Restore defaults</button>
+            </div>
+            <p id="machineSettingsStatus" class="hint" role="status"></p>
+          </form>
         </section>
       </aside>
 
