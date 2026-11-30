@@ -5,7 +5,7 @@
  * an illustrative G-code dialect and MUST be reviewed for your STM32 firmware.
  */
 
-import { DEFAULT_MACHINE_SETTINGS } from "./config.js";
+import { getJobGeometry } from "./workspace.js";
 
 const MAX_SAMPLES_PER_AXIS = 400;
 
@@ -19,26 +19,23 @@ export function clamp(value, minimum, maximum) {
  * We use the actual resulting sample pitch so that the last pixel remains
  * within the requested image dimensions.
  */
-export function getRasterDimensions(widthMm, heightMm, spacingMm, machineSettings = DEFAULT_MACHINE_SETTINGS) {
-  if (![widthMm, heightMm, spacingMm].every(Number.isFinite)) {
-    throw new Error("Image dimensions and raster spacing must be numbers.");
-  }
-  const { workspaceXmm, workspaceYmm } = machineSettings;
-  if (widthMm <= 0 || heightMm <= 0 || widthMm > workspaceXmm || heightMm > workspaceYmm) {
-    throw new Error(`Enter positive job dimensions within the software workspace (${workspaceXmm} mm X × ${workspaceYmm} mm Y).`);
-  }
-  if (spacingMm < 0.1 || spacingMm > 2) {
+export function getRasterDimensions(widthMm, heightMm, spacingMm, machineSettings) {
+  return sampleGeometry(getJobGeometry({ widthMm, heightMm }, machineSettings), spacingMm);
+}
+
+function sampleGeometry(job, spacingMm) {
+  if (!Number.isFinite(spacingMm) || spacingMm < 0.1 || spacingMm > 2) {
     throw new Error("Raster spacing must be between 0.1 and 2 mm.");
   }
 
+  const { widthMm, heightMm } = job;
   const columns = Math.min(MAX_SAMPLES_PER_AXIS, Math.max(1, Math.ceil(widthMm / spacingMm)));
   const rows = Math.min(MAX_SAMPLES_PER_AXIS, Math.max(1, Math.ceil(heightMm / spacingMm)));
 
   return {
+    ...job,
     columns,
     rows,
-    widthMm,
-    heightMm,
     pitchX: widthMm / columns,
     pitchY: heightMm / rows
   };
@@ -53,7 +50,7 @@ export function getRasterDimensions(widthMm, heightMm, spacingMm, machineSetting
  * Transparent pixels are composited over white (not black).
  */
 export function processImage(image, settings, machineSettings) {
-  const geometry = getRasterDimensions(settings.widthMm, settings.heightMm, settings.spacingMm, machineSettings);
+  const geometry = sampleGeometry(getJobGeometry(settings, machineSettings), settings.spacingMm);
   const maxPasses = clamp(Math.floor(settings.maxPasses), 1, 8);
   const contrast = settings.contrast / 100;
 
@@ -155,6 +152,23 @@ function requireRange(label, value, minimum, maximum) {
   }
 }
 
+/** Keep ordinary three-decimal formatting when it stays within the job. */
+function formatSamplePosition(index, samples, start, end) {
+  const position = Math.min(end, start + ((index + 0.5) / samples) * (end - start));
+  const rounded = position.toFixed(3);
+  if (Number(rounded) >= start && Number(rounded) <= end && !rounded.includes("e")) return rounded;
+
+  // Preserve extra precision at fractional edges and avoid exponent syntax.
+  const [mantissa, exponent] = String(position).split("e");
+  if (!exponent) return mantissa;
+  const [whole, fraction = ""] = mantissa.split(".");
+  const digits = whole + fraction;
+  const decimalIndex = whole.length + Number(exponent);
+  if (decimalIndex <= 0) return "0." + "0".repeat(-decimalIndex) + digits;
+  if (decimalIndex >= digits.length) return digits.padEnd(decimalIndex, "0");
+  return digits.slice(0, decimalIndex) + "." + digits.slice(decimalIndex);
+}
+
 /**
  * Generate an illustrative, line-by-line raster toolpath.
  *
@@ -178,10 +192,14 @@ export function generatePrototypeGcode(processed, settings) {
     throw new Error("Target Z must be a valid number.");
   }
 
-  const { columns, rows, levels, pitchX, pitchY, maxPasses } = processed;
+  const { columns, rows, levels, maxPasses } = processed;
+  const { xMm, yMm, rightMm, bottomMm } = getJobGeometry(processed, processed);
+  const xPositions = Array.from({ length: columns }, (_, index) => formatSamplePosition(index, columns, xMm, rightMm));
+  const yPositions = Array.from({ length: rows }, (_, index) => formatSamplePosition(index, rows, yMm, bottomMm));
   const lines = [
     "; JMO2 - 2.5D Laser Engraver — PROTOTYPE ONLY — DO NOT RUN ON ENERGIZED LASER",
     "; Review toolpath, units, axis limits, laser commands and firmware compatibility",
+    `; Job origin: X${xMm} Y${yMm} mm (+X right, +Y toward the front)`,
     `; Raster: ${columns} x ${rows} pixels; ${maxPasses} maximum passes`,
     `; Proposed focal Z: ${settings.targetZ.toFixed(3)} mm (NOT commanded)`,
     `; Requested travel speed: ${settings.travel} mm/min (controller G0 speed may differ)`,
@@ -206,8 +224,8 @@ export function generatePrototypeGcode(processed, settings) {
       for (let column = start; column !== end; column += increment) {
         const index = row * columns + column;
         const shouldEngrave = levels[index] >= pass;
-        const x = ((column + 0.5) * pitchX).toFixed(3);
-        const y = ((row + 0.5) * pitchY).toFixed(3);
+        const x = xPositions[column];
+        const y = yPositions[row];
 
         if (shouldEngrave) {
           if (!laserOn) {

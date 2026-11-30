@@ -31,6 +31,14 @@
             <div><label for="widthInput">Width (mm)</label><input id="widthInput" type="number" step="any" value="80"></div>
             <div><label for="heightInput">Height (mm)</label><input id="heightInput" type="number" step="any" value="80"></div>
           </div>
+          <div class="two-columns">
+            <div><label for="jobXInput">Job X position (mm)</label><input id="jobXInput" type="number" min="0" step="any" value="0" aria-describedby="jobValidation"></div>
+            <div><label for="jobYInput">Job Y position (mm)</label><input id="jobYInput" type="number" min="0" step="any" value="0" aria-describedby="jobValidation"></div>
+          </div>
+          <div class="two-columns">
+            <button id="centerJobButton" type="button">Centre job</button>
+            <button id="resetJobPositionButton" type="button">Reset position</button>
+          </div>
           <label for="stepInput">Raster spacing (mm / pixel)</label>
           <input id="stepInput" type="number" min="0.1" max="2" step="0.1" value="0.5">
           <p class="hint">Preview sampling is capped at 400 × 400 pixels. Machine limits are not yet verified.</p>
@@ -89,13 +97,14 @@
 
       <section class="workspace">
         <div class="workspace-heading">
-          <h1>Engraving canvas</h1>
+          <h1>Engraving workspace</h1>
           <div class="pills"><span class="pill" id="imageInfo">No image</span><span class="pill" id="sizeInfo">80 × 80 mm</span></div>
         </div>
         <div class="canvas-area">
-          <canvas id="previewCanvas" width="480" height="480" aria-label="Engraving preview"></canvas>
-          <div id="emptyMessage" class="empty-message">Upload an image to preview engraving layers</div>
+          <canvas id="previewCanvas" aria-describedby="workspaceOrientation" aria-label="Metric engraving workspace preview"></canvas>
         </div>
+        <p id="workspaceOrientation" class="legend">Origin (0,0) is at the back-left. X increases to the right and Y increases down toward the front.</p>
+        <p id="jobValidation" class="hint warning" role="status" hidden></p>
         <div class="preview-actions">
           <div class="legend">White = skip · Light = 1 pass · Darker = more passes</div>
           <div class="button-row"><button class="selected" data-view="all" type="button">All passes</button><button data-view="gray" type="button">Grayscale</button></div>
@@ -103,7 +112,7 @@
         <section class="panel progress-panel">
           <div class="spread"><h2>Simulation progress</h2><span id="progressLabel">Idle · 0%</span></div>
           <div class="progress-track"><div id="progressBar"></div></div>
-          <div class="two-columns"><button id="simulateButton" type="button">▶ Simulate job</button><button id="stopButton" type="button">■ Stop simulation</button></div>
+          <div class="two-columns"><button id="simulateButton" type="button" disabled>▶ Simulate job</button><button id="stopButton" type="button">■ Stop simulation</button></div>
         </section>
       </section>
 
@@ -126,7 +135,7 @@
         <section class="panel">
           <h2>06 · Generate &amp; export</h2>
           <div class="stack">
-            <button id="generateButton" class="primary" type="button">Generate prototype G-code</button>
+            <button id="generateButton" class="primary" type="button" disabled>Generate prototype G-code</button>
             <button id="downloadButton" type="button" disabled>↓ Download .gcode</button>
             <button type="button" disabled>Send to controller · not implemented</button>
           </div>

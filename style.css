@@ -53,9 +53,9 @@ input:focus, select:focus { outline: 2px solid #567fc5; outline-offset: 1px; }
 .stack { display: grid; gap: 9px; }
 .workspace { display: flex; flex-direction: column; gap: 14px; padding: 20px; min-width: 0; background: radial-gradient(ellipse at 50% 20%, #19243d 0%, #0b1120 75%); }
 .workspace-heading h1 { margin: 0; }
-.canvas-area { flex: 1; min-height: 330px; position: relative; display: flex; align-items: center; justify-content: center; border: 1px dashed #47618d; border-radius: 15px; overflow: hidden; background-color: #0c1422; background-image: linear-gradient(#26355055 1px, transparent 1px), linear-gradient(90deg, #26355055 1px, transparent 1px); background-size: 20px 20px; }
-#previewCanvas { max-width: 92%; max-height: 500px; width: auto; height: auto; background: white; box-shadow: 0 12px 35px #0007; }
-.empty-message { position: absolute; pointer-events: none; text-align: center; color: #8ca2c7; }
+.canvas-area { border: 1px solid var(--border); border-radius: 15px; overflow: hidden; background: #0c1422; }
+#previewCanvas { display: block; width: 100%; height: clamp(275px, 48vw, 500px); }
+#workspaceOrientation, #jobValidation { margin: 0; }
 .legend { font-size: 11px; color: #b6c6e0; }
 .progress-panel { margin: 0; }
 .progress-panel h2 { margin: 0; }

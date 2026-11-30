@@ -18,10 +18,12 @@ import {
   processImage
 } from "./gcode.js";
 import { selectSerialPort } from "./serial.js";
+import { drawWorkspace, getJobGeometry } from "./workspace.js";
 
 /** Convenience accessor for elements with unique IDs. */
 const element = (id) => document.getElementById(id);
 const numberValue = (id) => Number(element(id).value);
+const rasterPreview = document.createElement("canvas");
 
 const STORAGE_KEY = "lightlane_materials_v2";
 const DEFAULT_MATERIALS = [
@@ -164,12 +166,36 @@ function updateFocus() {
 
 function readImageSettings() {
   return {
-    widthMm: numberValue("widthInput"),
-    heightMm: numberValue("heightInput"),
+    xMm: element("jobXInput").valueAsNumber,
+    yMm: element("jobYInput").valueAsNumber,
+    widthMm: element("widthInput").valueAsNumber,
+    heightMm: element("heightInput").valueAsNumber,
     spacingMm: numberValue("stepInput"),
     maxPasses: numberValue("passesInput"),
     contrast: numberValue("contrastInput")
   };
+}
+
+function setJobPosition(xMm, yMm) {
+  element("jobXInput").value = xMm;
+  element("jobYInput").value = yMm;
+  reprocessImage();
+}
+
+function centerJob() {
+  const { widthMm, heightMm } = readImageSettings();
+  try {
+    const job = getJobGeometry({ widthMm, heightMm }, state.machineSettings);
+    setJobPosition((job.workspaceXmm - widthMm) / 2, (job.workspaceYmm - heightMm) / 2);
+  } catch (error) {
+    showJobValidation(error.message);
+  }
+}
+
+function showJobValidation(message) {
+  const status = element("jobValidation");
+  status.textContent = message;
+  status.hidden = !message;
 }
 
 function renderMachineSettings() {
@@ -242,38 +268,55 @@ function invalidateGcode() {
   element("gcodeInfo").textContent = "Settings changed; generate new G-code.";
 }
 
-/** Rebuild the grayscale depth map whenever an image setting changes. */
+/** Update the validated job, raster and action availability together. */
 function reprocessImage() {
-  if (!state.image) return;
+  invalidateGcode();
+  const settings = readImageSettings();
+  let job;
+  let errorMessage = "";
+  state.processed = null;
 
   try {
-    state.processed = processImage(state.image, readImageSettings(), state.machineSettings);
-    const data = state.processed;
-    element("previewCanvas").hidden = false;
-    element("emptyMessage").hidden = true;
-    element("sizeInfo").textContent = `${data.widthMm} × ${data.heightMm} mm`;
-    element("imageStats").textContent = `${data.columns} × ${data.rows} samples · ${data.maxPasses} passes`;
-    renderLayerButtons();
-    renderPreview();
-    invalidateGcode();
-    element("footerStatus").textContent = "Preview ready · hardware control disabled";
+    if (state.image) {
+      state.processed = processImage(state.image, settings, state.machineSettings);
+      job = state.processed;
+    } else {
+      job = getJobGeometry(settings, state.machineSettings);
+    }
   } catch (error) {
-    log(`Image settings error: ${error.message}`);
-    element("imageStats").textContent = error.message;
-    element("sizeInfo").textContent = "Invalid job dimensions or raster settings";
-    element("footerStatus").textContent = "Preview unavailable · hardware control disabled";
-    element("layerButtons").replaceChildren();
-    element("previewCanvas").hidden = true;
-    element("emptyMessage").textContent = error.message;
-    element("emptyMessage").hidden = false;
-    state.processed = null;
-    invalidateGcode();
+    errorMessage = error.message;
+    stopSimulation();
   }
+
+  showJobValidation(errorMessage);
+  element("sizeInfo").textContent = job ? `${job.widthMm} × ${job.heightMm} mm` : "Invalid job settings";
+  element("generateButton").disabled = !state.processed;
+  element("simulateButton").disabled = !state.processed;
+
+  if (state.processed) {
+    const data = state.processed;
+    element("imageStats").textContent = `${data.columns} × ${data.rows} samples · ${data.maxPasses} passes`;
+    if (typeof state.selectedView === "number" && state.selectedView > data.maxPasses) {
+      state.selectedView = "all";
+    }
+    renderLayerButtons();
+    element("footerStatus").textContent = "Preview ready · hardware control disabled";
+  } else {
+    element("imageStats").textContent = errorMessage || "Waiting for image…";
+    const footer = errorMessage ? "Preview unavailable" : "No image";
+    element("footerStatus").textContent = `${footer} · hardware control disabled`;
+    element("layerButtons").replaceChildren();
+  }
+  renderPreview();
+}
+
+function renderWorkspace() {
+  drawWorkspace(element("previewCanvas"), state.machineSettings, state.processed, rasterPreview);
 }
 
 function renderPreview() {
-  if (!state.processed) return;
-  drawPreview(element("previewCanvas"), state.processed, state.selectedView);
+  if (state.processed) drawPreview(rasterPreview, state.processed, state.selectedView);
+  renderWorkspace();
 
   document.querySelectorAll("[data-view]").forEach((button) => {
     button.classList.toggle("selected", button.dataset.view === String(state.selectedView));
@@ -402,9 +445,11 @@ function wireEvents() {
     loadImage(event.target.files[0]);
   });
 
-  ["widthInput", "heightInput", "stepInput", "passesInput", "contrastInput"].forEach((id) => {
+  ["widthInput", "heightInput", "jobXInput", "jobYInput", "stepInput", "passesInput", "contrastInput"].forEach((id) => {
     element(id).addEventListener("input", reprocessImage);
   });
+  element("centerJobButton").addEventListener("click", centerJob);
+  element("resetJobPositionButton").addEventListener("click", () => setJobPosition(0, 0));
 
   ["powerInput", "feedInput", "travelInput", "zFeedInput"].forEach((id) => {
     element(id).addEventListener("input", invalidateGcode);
@@ -434,5 +479,6 @@ function wireEvents() {
 wireEvents();
 renderMachineSettings();
 renderMaterials();
-updateFocus();
+reprocessImage();
+new ResizeObserver(renderWorkspace).observe(element("previewCanvas"));
 log("Application initialized. Controller commands are disabled.");

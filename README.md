@@ -14,6 +14,7 @@ Project folder/
 ├── style.css    # Dark blue / purple responsive styling
 ├── app.js       # UI events, material library, preview and simulation
 ├── config.js    # Machine specifications, defaults, validation and storage
+├── workspace.js # Job bounds and metric workspace rendering
 ├── gcode.js     # Grayscale pass logic, Z calculation and prototype G-code
 ├── serial.js    # Web Serial port selection (NO command transmission)
 └── README.md    # Setup, module guide and integration notes
@@ -43,6 +44,7 @@ correctly if you open the HTML directly as a `file://` URL, so use a local serve
 - PNG/JPEG/WebP upload, grayscale conversion, contrast adjustment
 - Cumulative depth/pass preview, up to 8 passes, individual pass coverage
 - Adjustable workpiece dimensions and raster spacing
+- Metric workspace preview with editable X/Y job placement, centring and reset
 - Browser-local Machine Settings for the software X/Y workspace and requested baud rate
 - Engraving speed, travel speed and prototype laser power controls
 - Saved material profiles (thickness and focus offset) via browser localStorage
@@ -59,6 +61,12 @@ to reset them. The workspace filters job dimensions in the GUI and export
 workflow. The physical travel limits still require verification. The baud rate
 is stored for future integration. The current serial feature only selects a
 port, using runtime Web Serial feature detection.
+
+Job X and Y are measured from the back-left of the machine, shown as the
+top-left of the preview. Positive X points right and positive Y points toward
+the front. A job may touch the workspace edges. Jobs that extend past an edge
+block simulation and export. Prototype XY moves use the same placement and
+target raster sample centres.
 
 ## Hardware and firmware integration still required
 
