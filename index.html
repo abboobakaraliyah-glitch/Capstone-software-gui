@@ -118,17 +118,30 @@
         </div>
         <div class="canvas-area">
           <canvas id="previewCanvas" aria-describedby="workspaceOrientation" aria-label="Metric engraving workspace preview"></canvas>
+          <canvas id="workspaceTelemetry" aria-hidden="true"></canvas>
         </div>
         <p id="workspaceOrientation" class="legend">Origin (0,0) is at the back-left. X increases to the right and Y increases down toward the front.</p>
         <p id="jobValidation" class="hint warning" role="status" hidden></p>
         <div class="preview-actions">
           <div class="legend">White = skip · Light = 1 pass · Darker = more passes</div>
           <div class="button-row"><button class="selected" data-view="all" type="button">All passes</button><button data-view="gray" type="button">Grayscale</button></div>
+          <label class="trail-toggle"><input id="showEngravingTrail" type="checkbox"> Show engraving trail</label>
         </div>
         <section class="panel progress-panel" aria-labelledby="simulationHeading">
           <div class="spread"><h2 id="simulationHeading">Machine operation · Simulation only</h2><span id="progressLabel">Disconnected · 0%</span></div>
           <div class="progress-track"><div id="progressBar"></div></div>
-          <p id="simulationPosition" class="hint">Virtual position unavailable</p>
+          <div class="spread">
+            <p id="simulationPosition" class="hint">Virtual position unavailable</p>
+            <p id="simulationLaser" class="hint">Virtual laser off</p>
+          </div>
+          <dl class="simulation-timing">
+            <dt id="simulationEstimateLabel">Estimated job duration at 1×</dt><dd id="simulationDuration">—</dd>
+            <dt id="simulationPlaybackLabel">Estimated playback duration at 1×</dt><dd id="simulationPlaybackDuration">—</dd>
+            <dt>Elapsed simulation time</dt><dd id="simulationElapsed">—</dd>
+            <dt>Estimated remaining engraving at 1×</dt><dd id="simulationRemaining">—</dd>
+            <dt id="simulationRemainingPlaybackLabel">Estimated remaining simulation at 1×</dt><dd id="simulationRemainingPlayback">—</dd>
+          </dl>
+          <p id="simulationTimingNote" class="hint" hidden></p>
           <p id="simulationFault" class="hint warning" role="status" hidden></p>
           <div class="two-columns">
             <button id="simulationConnectButton" type="button">Connect simulator</button>

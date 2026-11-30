@@ -117,4 +117,65 @@ export function drawWorkspace(canvas, machineSettings, job, rasterCanvas) {
   context.textBaseline = "alphabetic";
   context.fillText("+X → (mm)", left, top - 30);
   context.fillText("+Y ↓ (mm)", left - 58, top - 15);
+  return { width, height, projectX, projectY };
+}
+
+/** Accumulate completed motion in a job-local bitmap that can be rescaled with the grid. */
+export function updateEngravingTrail(canvas, job, segments) {
+  if (!job || !segments.length) return;
+  const context = canvas.getContext("2d");
+  const projectX = (x) => (x - job.xMm) / (job.rightMm - job.xMm) * canvas.width;
+  const projectY = (y) => (y - job.yMm) / (job.bottomMm - job.yMm) * canvas.height;
+  context.strokeStyle = context.fillStyle = "#f79c4b";
+  context.lineWidth = 2;
+  context.lineCap = "round";
+  context.beginPath();
+  for (const { fromX, fromY, x, y } of segments) {
+    if (fromX === x && fromY === y) continue;
+    context.moveTo(projectX(fromX), projectY(fromY));
+    context.lineTo(projectX(x), projectY(y));
+  }
+  context.stroke();
+  context.beginPath();
+  for (const { fromX, fromY, x, y } of segments) {
+    if (fromX !== x || fromY !== y) continue;
+    const px = projectX(x);
+    const py = projectY(y);
+    context.moveTo(px + 1, py);
+    context.arc(px, py, 1, 0, Math.PI * 2);
+  }
+  context.fill();
+}
+
+/** Paint telemetry over the existing grid using its metric projection. */
+export function drawWorkspaceTelemetry(canvas, projection, status, trailCanvas) {
+  if (!projection) return;
+  const { width, height, projectX, projectY } = projection;
+  const context = canvas.getContext("2d");
+  context.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
+  context.clearRect(0, 0, width, height);
+  const job = status?.trailJob;
+  if (trailCanvas && job) {
+    const left = projectX(job.xMm);
+    const top = projectY(job.yMm);
+    context.drawImage(trailCanvas, left, top, projectX(job.rightMm) - left, projectY(job.bottomMm) - top);
+  }
+
+  if (status?.connection !== "connected") return;
+  const { x, y } = status.positionMm;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+  const px = projectX(x);
+  const py = projectY(y);
+  context.beginPath();
+  context.arc(px, py, 6, 0, Math.PI * 2);
+  context.moveTo(px - 10, py);
+  context.lineTo(px + 10, py);
+  context.moveTo(px, py - 10);
+  context.lineTo(px, py + 10);
+  context.strokeStyle = "#0a1020";
+  context.lineWidth = 4;
+  context.stroke();
+  context.strokeStyle = status.laserEnabled ? "#ff555e" : "#80b5ff";
+  context.lineWidth = 2;
+  context.stroke();
 }

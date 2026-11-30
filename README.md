@@ -56,6 +56,7 @@ correctly if you open the HTML directly as a `file://` URL, so use a local serve
 - Calculated focal Z coordinate, using an explicitly provisional convention
 - Read-only prototype G-code preview with line count, copy and download
 - Browser-only machine operations with homing, XYZ jogging, job playback and explicit emergency-stop recovery
+- Live virtual XYZ, laser state, workspace crosshair, optional engraving trail and simulation timing
 - Web Serial **port selection only**, with no serial connection or transmission
 
 ## Grayscale and engraving passes
@@ -196,10 +197,33 @@ of a run. Blank and zero-power jobs
 complete immediately with the virtual laser off. Browser scheduling, dwell
 and motion estimates are illustrative and require no hardware.
 
-## Phase 2.9 verification
+### Live position and simulated timing
+
+The workspace crosshair follows the controller's reported XY throughout travel,
+engraving and jogging. It is blue with the virtual laser off and red with it on.
+The panel shows X, Y and Z in millimetres, the virtual laser state, and machine
+state with progress. Disconnecting hides the crosshair and clears the trail.
+
+**Show engraving trail** displays completed laser-on segments and dwell points.
+Travel contributes no trail. The trail stays available after stop or completion
+and resets when the next job is prepared. It is a separate canvas overlay
+showing simulated operations, with no physical depth calibration.
+
+The 1× duration includes travel, engraving and the modelled dwell at the start
+of each contiguous engraving run. Before starting, the estimate uses the current
+job settings and known XY. When XY is unavailable, the estimate excludes initial
+travel and the panel identifies that omission. At start, the simulator calculates
+timing from the prepared raster and actual virtual starting position. Elapsed
+simulation time is modelled time consumed at the current multiplier, with paused
+wall-clock time excluded. The remaining time is shown at 1× and at the selected
+multiplier, reaches zero on completion, and is unavailable after a stop or fault.
+Actual browser playback can lag the model at high speed. Physical acceleration
+and firmware processing delays are outside the model.
+
+## Simulation verification
 
 Open `tests/phase-2.9.html` with Live Server to run the controller and application
-tests. The page lists passing groups or the first failure. For a manual check
+tests for Phases 2.9 and 2.10. The page lists passing groups or the first failure. For a manual check
 in `index.html`:
 
 1. Connect, home and verify the virtual position is (0,0,0). Try each jog
@@ -212,6 +236,10 @@ in `index.html`:
 4. Press **Virtual emergency stop** during homing or a longer job. Disconnect,
    reconnect and confirm the latch remains. Choose **Recover simulator**, home,
    then start a fresh run. Confirm the USB status still shows disconnected.
+5. Enable **Show engraving trail** and watch the crosshair during travel and
+   engraving. Pause and check that position, trail, progress and timing freeze.
+   Resume to completion and confirm that the trail remains visible and the
+   remaining times show zero. Repeat with a non-square workspace or at 100×.
 
 ## Hardware and firmware integration still required
 

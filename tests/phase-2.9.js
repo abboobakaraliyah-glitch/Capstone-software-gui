@@ -1,9 +1,9 @@
-import { createSimulator } from "../simulator.js";
+import { createSimulator, estimateSimulationDuration, measureSimulationPath } from "../simulator.js";
 import { createUsbController } from "../controller.js";
 import { selectSerialPort } from "../serial.js";
 import { JOG_DISTANCES_MM, PLAYBACK_MULTIPLIERS } from "../protocol.js";
 import { calculateTargetZ, generatePrototypeGcode, processImage } from "../gcode.js";
-import { getJobGeometry } from "../workspace.js";
+import { drawWorkspace, drawWorkspaceTelemetry, getJobGeometry } from "../workspace.js";
 
 const results = document.getElementById("results");
 const assert = (condition, message) => {
@@ -25,6 +25,7 @@ function createClock() {
       if (pending === timer) pending = undefined;
     },
     pending: () => pending,
+    advance: (elapsed) => { now += elapsed; },
     step(factor = 1) {
       const { callback, delay } = pending;
       pending = undefined;
@@ -162,15 +163,22 @@ async function testPlayback() {
   const exportSettings = { powerPercent: 50, feed: 800, travel: 2000, targetZ: 33 };
   const expectedGcode = generatePrototypeGcode(raster, exportSettings).text;
   let reference;
+  let referenceTrail;
   let lastDuration = Infinity;
   for (const multiplier of PLAYBACK_MULTIPLIERS) {
-    const { clock, ok, fail, status, home, start } = fixture();
+    const { simulator, clock, ok, fail, status, home, start } = fixture();
+    const trail = [];
+    simulator.subscribeStatus(({ engravedSegments }) => trail.push(...engravedSegments));
     equal((await status()).playbackMultiplier, 1, "Default playback speed");
     await fail("setPlaybackSpeed", { multiplier: 2 }, "invalid-payload");
     await ok("setPlaybackSpeed", { multiplier });
     await ok("connect", { baudRate });
     await home();
     await start();
+    const timing = (await status()).jobTiming;
+    const expected = estimateSimulationDuration(measureSimulationPath(raster), exportSettings, { x: 0, y: 0 });
+    equal(timing.durationMs, expected.durationMs, "The 1× model ignores playback speed");
+    equal(timing.remainingSimulationMs, timing.durationMs / multiplier, "Playback multiplier scales ETA");
     const startedAt = clock.now();
     let current = await status();
     while (current.machineState === "running" && clock.now() - startedAt < 10000) {
@@ -180,6 +188,7 @@ async function testPlayback() {
       current = next;
     }
     assert(current.machineState === "completed", "Playback completes");
+    equal([current.jobTiming.remainingMs, current.jobTiming.remainingSimulationMs], [0, 0], "Completed ETA");
     const duration = clock.now() - startedAt;
     assert(duration < lastDuration, "Increased playback speed completes sooner");
     lastDuration = duration;
@@ -187,6 +196,9 @@ async function testPlayback() {
       current.engravingSpeedMmPerMinute, current.travelSpeedMmPerMinute, current.requestedLaserPowerPercent];
     reference ??= final;
     equal(final, reference, "Identical final results and requested settings");
+    referenceTrail ??= trail;
+    assert(trail.length === raster.levels.reduce((sum, count) => sum + count, 0), "Trail includes one entry per completed engraving operation");
+    equal(trail, referenceTrail, "Playback batches preserve complete trail order");
     equal(generatePrototypeGcode(raster, exportSettings).text, expectedGcode, "Prototype G-code remains identical");
   }
 
@@ -224,6 +236,87 @@ async function testPlayback() {
   await start();
   await ok("emergencyStop");
   assert(!clock.pending(), "High-speed emergency stop cancels the scheduled tick");
+}
+
+async function testLiveTelemetry() {
+  const job = {
+    ...getJobGeometry({ xMm: 4, yMm: 3, widthMm: 4, heightMm: 2 }, machine),
+    columns: 2, rows: 1, maxPasses: 1, levels: Uint8Array.of(1, 1)
+  };
+  const path = measureSimulationPath(job);
+  const settings = { percent: 50, feed: 60, travel: 120 };
+  equal(estimateSimulationDuration(path, settings), { durationMs: 4000, excludesInitialTravel: true }, "Provisional estimate");
+  equal(estimateSimulationDuration(path, settings, { x: 5, y: 0 }),
+    { durationMs: 6000, excludesInitialTravel: false }, "ETA includes initial travel");
+  const { simulator, clock, ok, status, home } = fixture(job);
+  const completed = [];
+  simulator.subscribeStatus((snapshot) => completed.push(...snapshot.engravedSegments));
+  await ok("connect", { baudRate });
+  await home();
+  await ok("jog", { axis: "x", direction: 1, distanceMm: 5 });
+  await ok("setEngravingSpeed", { mmPerMinute: settings.feed });
+  await ok("setTravelSpeed", { mmPerMinute: settings.travel });
+  await ok("prepareJob", { jobId: "raster" });
+  job.levels.fill(0);
+  await ok("startJob");
+  clock.step(25);
+  const travelling = await status();
+  equal(travelling.positionMm, { x: 5, y: 2, z: 0 }, "Initial travel interpolates from the jogged position");
+  assert(!travelling.laserEnabled && completed.length === 0, "Travel leaves the laser and trail off");
+  equal(travelling.jobTiming, { durationMs: 6000, elapsedSimulationMs: 1000, remainingMs: 5000, remainingSimulationMs: 5000 },
+    "Running timing tracks consumed motion");
+  clock.step(50);
+  assert((await status()).laserEnabled && completed.length === 0, "Partial dwell lights the laser before appearing in the trail");
+  const paused = await ok("pauseJob");
+  equal(paused.jobTiming.remainingMs, 3000, "Pausing freezes remaining time");
+  assert(!paused.laserEnabled && !clock.pending(), "Paused laser is off and the clock is suspended");
+  clock.advance(10000);
+  equal((await status()).jobTiming, paused.jobTiming, "Wall time while paused does not count");
+  await ok("resumeJob");
+  clock.step(50);
+  const midStroke = await status();
+  equal(midStroke.positionMm, { x: 6, y: 4, z: 0 }, "Resumed engraving interpolates on the original path");
+  equal(completed, [{ fromX: 5, fromY: 4, x: 5, y: 4 }], "Completed dwell appears as a point");
+  clock.step(25);
+  const finished = await status();
+  equal(finished.positionMm, { x: 7, y: 4, z: 0 }, "Completion retains the final position");
+  equal(finished.jobTiming, { durationMs: 6000, elapsedSimulationMs: 6000, remainingMs: 0, remainingSimulationMs: 0 },
+    "Completed timings");
+  assert(!finished.laserEnabled && finished.jobProgressPercent === 100, "Completion laser and progress");
+  equal(completed[1], { fromX: 5, fromY: 4, x: 7, y: 4 }, "Completed engraving stroke only");
+  const blank = await ok("prepareJob", { jobId: "raster" });
+  assert(finished.trailJob !== blank.trailJob && !blank.engravedSegments.length, "Preparing clears the previous trail identity");
+  await ok("startJob");
+  assert((await status()).jobTiming.durationMs === 0 && completed.length === 2, "Blank job has zero duration and no new trail");
+  job.levels.fill(1);
+  await ok("setLaserPower", { percent: 0 });
+  await ok("prepareJob", { jobId: "raster" });
+  await ok("startJob");
+  assert(!(await status()).laserEnabled && (await status()).jobTiming.durationMs === 0 && completed.length === 2,
+    "Zero-power job has zero duration and no new trail");
+}
+
+function testWorkspaceProjection() {
+  const base = document.createElement("canvas");
+  base.style.cssText = "position: absolute; width: 420px; height: 280px";
+  document.body.append(base);
+  try {
+    const projection = drawWorkspace(base, { workspaceXmm: 160, workspaceYmm: 80 });
+    const overlay = document.createElement("canvas");
+    overlay.width = base.width;
+    overlay.height = base.height;
+    drawWorkspaceTelemetry(overlay, projection, {
+      connection: "connected", positionMm: { x: 160, y: 80, z: 0 }, laserEnabled: true
+    });
+    const x = Math.round(projection.projectX(160) * overlay.width / projection.width);
+    const y = Math.round(projection.projectY(80) * overlay.height / projection.height);
+    const context = overlay.getContext("2d");
+    const [r, g, b, a] = context.getImageData(x, y, 1, 1).data;
+    assert(r > 150 && r > g * 2 && r > b * 2 && a > 0, "Active red marker stays centered on the far boundary");
+    assert(context.getImageData(x + 4, y, 1, 1).data[3] > 0, "Crosshair extends past the boundary without moving inward");
+  } finally {
+    base.remove();
+  }
 }
 
 async function testPreviousFeatures() {
@@ -302,6 +395,8 @@ async function testButtons() {
     recover: "simulationRecoveryButton", playback: "simulationPlaybackSpeed", distance: "simulationJogDistance"
   };
   const check = (...enabled) => {
+    equal(field(controls.connect).textContent, "Connect simulator", "Connect label remains fixed");
+    equal(field(controls.disconnect).textContent, "Disconnect simulator", "Disconnect label remains fixed");
     for (const [name, id] of Object.entries(controls)) {
       assert(field(id).disabled === !enabled.includes(name), name + " availability in " + label());
     }
@@ -310,27 +405,71 @@ async function testButtons() {
     }
   };
   const click = (name) => field(controls[name]).click();
+  const jogButton = (axis, direction) => frame.contentDocument.querySelector(`[data-jog-axis="${axis}"][value="${direction}"]`);
+  const overlay = () => field("workspaceTelemetry");
+  const colorBounds = (matches) => {
+    const { width, height } = overlay();
+    const pixels = overlay().getContext("2d").getImageData(0, 0, width, height).data;
+    let left = width;
+    let top = height;
+    let right = -1;
+    let bottom = -1;
+    for (let offset = 0; offset < pixels.length; offset += 4) {
+      if (!matches(pixels[offset], pixels[offset + 1], pixels[offset + 2], pixels[offset + 3])) continue;
+      const index = offset / 4;
+      const x = index % width;
+      const y = Math.floor(index / width);
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+    }
+    return right < 0 ? null : { x: (left + right) / 2, y: (top + bottom) / 2 };
+  };
+  const marker = () => colorBounds((r, g, b, a) => r === 128 && g === 181 && b === 255 && a >= 200);
   const select = (name, value) => {
     const input = field(controls[name]);
     input.value = value;
     input.dispatchEvent(new Event("change"));
   };
   await waitFor(() => field("activityLog")?.textContent.includes("Application initialized"), "Application loaded");
+  assert(!marker(), "Disconnected marker is hidden");
   check("connect", "playback");
   click("connect");
   check("disconnect", "home", "emergency", "playback");
+  assert(!marker(), "Unknown XY marker is hidden");
   click("home");
   check("disconnect", "emergency", "playback");
   await waitFor(() => mode("ready"), "Homing completed");
   check("disconnect", "home", "emergency", "playback", "distance");
+  const origin = marker();
+  assert(origin, "Homed marker is visible at the origin boundary");
+  select("distance", 10);
+  jogButton("x", 1).click();
+  const right = marker();
+  assert(right.x > origin.x && right.y === origin.y, "X+ moves the displayed marker right");
+  jogButton("x", -1).click();
+  equal(marker(), origin, "X− returns the displayed marker to the left");
+  jogButton("y", 1).click();
+  const down = marker();
+  assert(down.y > origin.y && down.x === origin.x, "Y+ moves the displayed marker down");
+  jogButton("y", -1).click();
+  equal(marker(), origin, "Y− returns the displayed marker upward");
+  jogButton("z", 1).click();
+  equal(marker(), origin, "Z+ leaves the XY marker in place");
+  assert(field("simulationPosition").textContent.includes("Z 10.00 mm"), "Z jog updates the numeric coordinate");
+  jogButton("z", -1).click();
+  jogButton("x", -1).click();
+  equal(marker(), origin, "Rejected jog leaves the marker in place");
+  equal(field("simulationLaser").textContent, "Virtual laser off", "Jogging keeps the virtual laser off");
   equal([...field(controls.distance).options].map((option) => Number(option.value)), JOG_DISTANCES_MM, "Jog options");
   equal([...field(controls.playback).options].map((option) => Number(option.value)), PLAYBACK_MULTIPLIERS, "Playback options");
   for (const axis of ["x", "y", "z"]) {
     for (const distance of JOG_DISTANCES_MM) {
       select("distance", distance);
-      frame.contentDocument.querySelector(`[data-jog-axis="${axis}"][value="1"]`).click();
+      jogButton(axis, 1).click();
       assert(field("simulationPosition").textContent.includes(`${axis.toUpperCase()} ${distance.toFixed(2)}`), "Positive jog button");
-      frame.contentDocument.querySelector(`[data-jog-axis="${axis}"][value="-1"]`).click();
+      jogButton(axis, -1).click();
       assert(field("simulationPosition").textContent.includes(`${axis.toUpperCase()} 0.00`), "Negative jog button");
     }
   }
@@ -356,27 +495,50 @@ async function testButtons() {
   field("generateButton").click();
   const gcode = field("gcodePreview").value;
   assert(gcode.length > 0, "Prototype preview generated");
+  const duration = field("simulationDuration").textContent;
+  jogButton("x", 1).click();
+  equal(field("gcodePreview").value, gcode, "Jog retains prototype preview");
   for (const speed of PLAYBACK_MULTIPLIERS) {
     select("playback", speed);
     equal(field(controls.playback).value, String(speed), "Playback selection");
     equal(field("gcodePreview").value, gcode, "Playback retains prototype preview");
   }
+  jogButton("x", -1).click();
+  equal(field("simulationDuration").textContent, duration, "Playback and a round-trip jog preserve the original 1× estimate");
   click("start");
   click("start");
   await waitFor(() => mode("running") && !field(controls.pause).disabled, "Job running");
   check("disconnect", "pause", "stop", "emergency");
+  const trailToggle = field("showEngravingTrail");
+  const trail = () => colorBounds((r, g, b, a) => a > 0 && r > 200 && g > 110 && b < 110);
+  trailToggle.click();
+  await waitFor(trail, "Completed engraving operations appear in the live trail");
   click("pause");
   check("disconnect", "resume", "stop", "emergency");
+  const pausedOverlay = overlay().toDataURL();
+  const pausedTiming = field("simulationRemaining").textContent;
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  equal(overlay().toDataURL(), pausedOverlay, "Paused overlay freezes");
+  equal(field("simulationRemaining").textContent, pausedTiming, "Paused ETA freezes");
+  trailToggle.click();
+  assert(!trail(), "Trail toggle hides accumulated engraving");
+  trailToggle.click();
+  equal(overlay().toDataURL(), pausedOverlay, "Trail toggle restores accumulated engraving");
   click("resume");
   check("disconnect", "pause", "stop", "emergency");
   click("stop");
   check("disconnect", "home", "start", "emergency", "playback", "distance");
+  assert(trail(), "Stopped trail remains available");
+  equal(field("simulationRemaining").textContent, "—", "Stop removes the completion countdown");
   click("start");
   await waitFor(() => mode("running"), "Stopped job can restart");
+  assert(!trail(), "Preparing the new run clears the old trail");
   click("emergency");
   check("disconnect", "recover", "playback");
+  equal(field("simulationRemainingPlayback").textContent, "—", "Emergency stop removes the playback countdown");
   click("disconnect");
   check("connect", "playback");
+  assert(!marker(), "Disconnect removes the workspace marker");
   click("connect");
   check("disconnect", "recover", "playback");
   click("recover");
@@ -391,6 +553,8 @@ try {
   for (const [name, test] of [
     ["Controller operations, bounds, recovery and stale timers", testOperations],
     ["Playback duration, path, G-code and high-speed cancellation", testPlayback],
+    ["Live interpolation, laser activity, engraving trail and ETA", testLiveTelemetry],
+    ["Marker projection on a non-square workspace boundary", testWorkspaceProjection],
     ["Image processing, workspace, focus and USB regression checks", testPreviousFeatures],
     ["Machine operation controls in the actual application", testButtons]
   ]) {

@@ -18,13 +18,14 @@ import {
   processImage
 } from "./gcode.js";
 import { createUsbController } from "./controller.js";
-import { createSimulator } from "./simulator.js";
-import { drawWorkspace, getJobGeometry } from "./workspace.js";
+import { createSimulator, estimateSimulationDuration, measureSimulationPath } from "./simulator.js";
+import { drawWorkspace, drawWorkspaceTelemetry, getJobGeometry, updateEngravingTrail } from "./workspace.js";
 
 /** Convenience accessor for elements with unique IDs. */
 const element = (id) => document.getElementById(id);
 const numberValue = (id) => Number(element(id).value);
 const rasterPreview = document.createElement("canvas");
+const engravingTrail = document.createElement("canvas");
 const controller = createUsbController();
 
 const STORAGE_KEY = "lightlane_materials_v2";
@@ -38,6 +39,8 @@ const DEFAULT_MATERIALS = [
 const state = {
   image: null,
   processed: null,
+  simulationPath: null,
+  workspaceProjection: null,
   gcode: null,
   focusEstimate: null,
   selectedView: "all",
@@ -209,6 +212,8 @@ function updatePower() {
   element("powerValue").textContent = percentage;
   slider.setAttribute("aria-valuetext", percentage);
   invalidateGcode();
+  updateSimulationControls();
+  renderSimulationTiming();
 }
 
 function setJobPosition(xMm, yMm) {
@@ -320,6 +325,7 @@ function reprocessImage() {
   let job;
   let errorMessage = "";
   state.processed = null;
+  state.simulationPath = null;
 
   try {
     if (state.image) {
@@ -339,6 +345,7 @@ function reprocessImage() {
   element("sizeInfo").textContent = job ? `${job.widthMm} × ${job.heightMm} mm` : "Invalid job settings";
   updateGenerateAvailability();
   updateSimulationControls();
+  renderSimulationTiming();
 
   if (state.processed) {
     const data = state.processed;
@@ -358,7 +365,17 @@ function reprocessImage() {
 }
 
 function renderWorkspace() {
-  drawWorkspace(element("previewCanvas"), state.machineSettings, state.processed, rasterPreview);
+  const canvas = element("previewCanvas");
+  state.workspaceProjection = drawWorkspace(canvas, state.machineSettings, state.processed, rasterPreview);
+  const overlay = element("workspaceTelemetry");
+  overlay.width = canvas.width;
+  overlay.height = canvas.height;
+  renderWorkspaceOverlay();
+}
+
+function renderWorkspaceOverlay() {
+  drawWorkspaceTelemetry(element("workspaceTelemetry"), state.workspaceProjection, state.simulationStatus,
+    element("showEngravingTrail").checked ? engravingTrail : null);
 }
 
 function renderPreview() {
@@ -503,24 +520,73 @@ function updateSimulationControls() {
   if (status) playback.value = String(status.playbackMultiplier);
 }
 
+function formatSimulationTime(ms) {
+  if (!Number.isFinite(ms)) return "—";
+  if (ms < 1000) return `${Math.ceil(ms / 10) / 100} s`;
+  const seconds = Math.ceil(ms / 1000);
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes} min ${seconds % 60} s`;
+}
+
+function renderSimulationTiming() {
+  const status = state.simulationStatus;
+  const active = status?.machineState === "running" || status?.machineState === "paused";
+  const multiplier = status?.playbackMultiplier ?? 1;
+  const timing = status?.jobTiming;
+  const settings = active ? null : simulationJobSettings();
+  let estimate = null;
+  if (settings) {
+    state.simulationPath ??= measureSimulationPath(state.processed);
+    estimate = estimateSimulationDuration(state.simulationPath, settings, status?.positionMm);
+  }
+  const duration = active ? timing?.durationMs : estimate?.durationMs;
+  element("simulationEstimateLabel").textContent = active ? "Estimated job duration at 1×" : "Estimated next job duration at 1×";
+  element("simulationPlaybackLabel").textContent = `Estimated playback duration at ${multiplier}×`;
+  element("simulationRemainingPlaybackLabel").textContent = timing && !active
+    ? "Estimated remaining simulation (finished)"
+    : `Estimated remaining simulation at ${multiplier}×`;
+  element("simulationDuration").textContent = formatSimulationTime(duration);
+  element("simulationPlaybackDuration").textContent = formatSimulationTime(duration / multiplier);
+  element("simulationElapsed").textContent = formatSimulationTime(timing?.elapsedSimulationMs);
+  element("simulationRemaining").textContent = formatSimulationTime(timing?.remainingMs);
+  element("simulationRemainingPlayback").textContent = formatSimulationTime(timing?.remainingSimulationMs);
+  const note = element("simulationTimingNote");
+  note.hidden = !estimate?.excludesInitialTravel;
+  note.textContent = note.hidden ? "" : "Initial XY is unknown. This estimate excludes initial travel.";
+}
+
 function renderSimulation(status) {
-  const previous = state.simulationStatus?.machineState;
+  const previousStatus = state.simulationStatus;
+  const previous = previousStatus?.machineState;
   state.simulationStatus = status;
   const mode = status.machineState.replaceAll("-", " ");
   const detail = status.homingAxis ? ` ${status.homingAxis}` : "";
   element("progressLabel").textContent = `${mode}${detail} · ${Math.floor(status.jobProgressPercent)}%`;
   element("progressBar").style.width = `${status.jobProgressPercent}%`;
   const { x, y, z } = status.positionMm;
-  const mm = (value) => value === null ? "—" : value.toFixed(2);
+  const mm = (value) => Number.isFinite(value) ? `${value.toFixed(2)} mm` : "unavailable";
   const output = status.laserEnabled ? "on" : "off";
   element("simulationPosition").textContent =
-    `Virtual position: X ${mm(x)} · Y ${mm(y)} · Z ${mm(z)} mm · Virtual laser ${output}`;
+    `Virtual position · X ${mm(x)} · Y ${mm(y)} · Z ${mm(z)}`;
+  const laser = element("simulationLaser");
+  laser.textContent = `Virtual laser ${output}`;
+  laser.dataset.active = String(status.laserEnabled);
+  if (status.trailJob !== previousStatus?.trailJob) {
+    engravingTrail.width = (status.trailJob?.columns ?? 1) * 4;
+    engravingTrail.height = (status.trailJob?.rows ?? 1) * 4;
+  }
+  updateEngravingTrail(engravingTrail, status.trailJob, status.engravedSegments);
+  renderWorkspaceOverlay();
+  renderSimulationTiming();
   const fault = element("simulationFault");
   fault.textContent = status.emergencyStopActive
     ? "Virtual emergency stop latched. Connect if needed, then choose Recover simulator and home again."
     : status.faults[0]?.message ?? "";
   fault.hidden = !fault.textContent;
-  updateSimulationControls();
+  if (previous !== status.machineState || previousStatus?.playbackMultiplier !== status.playbackMultiplier) {
+    updateSimulationControls();
+  }
   if (previous && previous !== status.machineState) {
     const messages = {
       disconnected: "Simulator disconnected.",
@@ -615,6 +681,7 @@ function wireEvents() {
     element(id).addEventListener("input", () => {
       invalidateGcode();
       updateSimulationControls();
+      renderSimulationTiming();
     });
   });
 
@@ -629,6 +696,7 @@ function wireEvents() {
   element("copyGcodeButton").addEventListener("click", copyGcode);
   element("downloadButton").addEventListener("click", downloadGcode);
   element("simulateButton").addEventListener("click", startSimulation);
+  element("showEngravingTrail").addEventListener("change", renderWorkspaceOverlay);
   for (const [id, operation] of Object.entries(simulationButtons)) {
     element(id).addEventListener("click", () => runSimulationOperation(operation,
       operation === "connect" ? { baudRate: state.machineSettings.baudRate } : {}));
