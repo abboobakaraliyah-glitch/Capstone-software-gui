@@ -33,11 +33,15 @@ export const DEFAULT_MACHINE_SETTINGS = Object.freeze({
 
 const STORAGE_KEY = "jmo2_machine_settings_v1";
 
+export function isValidBaudRate(value) {
+  return Number.isSafeInteger(value) && value > 0;
+}
+
 export function validateMachineSettings({ workspaceXmm, workspaceYmm, baudRate }) {
   if (![workspaceXmm, workspaceYmm].every((value) => Number.isFinite(value) && value > 0)) {
     throw new Error("Enter positive numbers for both workspace dimensions.");
   }
-  if (!Number.isSafeInteger(baudRate) || baudRate <= 0) {
+  if (!isValidBaudRate(baudRate)) {
     throw new Error("Enter a positive whole number for the requested baud rate.");
   }
   return { workspaceXmm, workspaceYmm, baudRate };

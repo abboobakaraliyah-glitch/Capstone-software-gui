@@ -16,7 +16,9 @@ Project folder/
 ├── config.js    # Machine specifications, defaults, validation and storage
 ├── workspace.js # Job bounds and metric workspace rendering
 ├── gcode.js     # Grayscale pass logic, Z calculation and prototype G-code
-├── serial.js    # Web Serial port selection (NO command transmission)
+├── controller.js # Async controller interface, local status and USB inspection
+├── protocol.js  # Semantic validation and unavailable firmware codec
+├── serial.js    # Web Serial feature detection and port selection
 └── README.md    # Setup, module guide and integration notes
 ```
 
@@ -108,6 +110,45 @@ file. Copy requires clipboard access on a secure page such as HTTPS or
 localhost. Download remains available if clipboard access is denied.
 Editing job settings clears the preview and requires regeneration.
 
+## Controller interface
+
+`app.js` renders the GUI and subscribes to controller status. The USB button
+calls `inspectPort()` on the controller. `serial.js` handles browser feature
+detection and the port picker. Selecting a port changes browser-local status
+to `port-selected`. It leaves the controller disconnected. The saved requested
+baud rate (115200 by default) is kept in `config.js` and is unused by the picker.
+
+`controller.js` exposes async `execute({ operation, payload })` and
+`subscribeStatus(listener)`. The latter returns an unsubscribe function.
+Operations resolve to `{ operation, ok: true, data }` or
+`{ operation, ok: false, code, message }`. `getStatus` returns the current
+local snapshot. `disconnect` clears local selection. Other controller
+operations return `unsupported` after payload validation.
+
+| Operation | Internal payload |
+|---|---|
+| `connect` | `{ baudRate }` requested positive integer |
+| `disconnect`, `getConfiguration`, `getStatus`, `home` | Empty or omitted |
+| `requestZPosition` | `{ zMm }` finite coordinate |
+| `setLaserPower` | `{ percent }` from 0 to 100 |
+| `setEngravingSpeed`, `setTravelSpeed` | `{ mmPerMinute }` finite and positive |
+| `prepareJob` | `{ jobId }` non-empty reference to an application job |
+| `startJob`, `pauseJob`, `resumeJob`, `stopJob`, `emergencyStop` | Empty or omitted |
+
+Status snapshots include connection, operating and homing states, XYZ in
+millimetres, progress and requested power percentages, laser enable, faults,
+interlock and emergency stop. These physical fields are all `null` in
+inspect-only mode. Confirmed false, zero, and an empty fault list are distinct
+from unknown values.
+
+`protocol.js` checks the shape of internal operations and payloads. Its wire
+encoding and decoding entry points throw until the firmware contract is agreed.
+Phase 2.8 can implement the same async interface and status subscription in a
+simulated controller. Until then, the existing simulation is a GUI timer.
+After firmware and safety validation, a physical controller can call a text or
+binary codec and a separately implemented byte transport. Prototype G-code
+compatibility with firmware still requires confirmation.
+
 ## Hardware and firmware integration still required
 
 The USB-to-UART interface uses 8 data bits. Before actual machine control,
@@ -115,13 +156,16 @@ the PCB/firmware team must define and verify:
 
 1. Supported baud rates, serial parity and stop bits.
 2. Motor calibration, maximum speeds, acceleration, physical travel limits and homing details.
-3. Firmware G-code dialect, line framing, flow control and acknowledgement.
+3. Supported command set and G-code compatibility, identifiers, framing,
+   encoding, checksums, buffering, flow control, acknowledgement versus
+   completion, status and fault reporting, and timeout handling.
 4. Laser power signal polarity, PWM frequency, permitted S range and laser-off
    behaviour during startup, reset, motion, pause and disconnect.
 5. Z-axis coordinate convention, material datum, homing and physical focus
    calibration, as well as collision-safe travel limits.
 6. Safety interlocks, physical emergency stop, independent laser shutdown,
-   watchdog behaviour and error recovery.
+   watchdog behaviour, communication-loss handling, and pause/resume/stop
+   semantics.
 7. Real progress reporting and accurate remaining-time calculation.
 
 ## Important safety limitations

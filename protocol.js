@@ -1,0 +1,58 @@
+/**
+ * Internal commands use { operation, payload }. Responses use
+ * { operation, ok: true, data } or { operation, ok: false, code, message }.
+ * These names and objects are JavaScript API details, independent of firmware.
+ */
+import { isValidBaudRate } from "./config.js";
+
+const positive = (value) => Number.isFinite(value) && value > 0;
+const operationPayloads = {
+  connect: { baudRate: isValidBaudRate },
+  disconnect: {},
+  getConfiguration: {},
+  home: {},
+  requestZPosition: { zMm: Number.isFinite },
+  setLaserPower: { percent: (value) => Number.isFinite(value) && value >= 0 && value <= 100 },
+  setEngravingSpeed: { mmPerMinute: positive },
+  setTravelSpeed: { mmPerMinute: positive },
+  prepareJob: { jobId: (value) => typeof value === "string" && value.trim().length > 0 },
+  startJob: {},
+  pauseJob: {},
+  resumeJob: {},
+  stopJob: {},
+  emergencyStop: {},
+  getStatus: {}
+};
+
+function isRecord(value) {
+  if (value === null || typeof value !== "object") return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === null || Object.getPrototypeOf(prototype) === null;
+}
+
+/** Validate semantic arguments only. Physical limits and execution are controller concerns. */
+export function validateCommand(command) {
+  const operation = typeof command?.operation === "string" ? command.operation : null;
+  if (!isRecord(command) || !operation || !Object.hasOwn(operationPayloads, operation)) {
+    return { operation, ok: false, code: "invalid-operation", message: "Unknown controller operation." };
+  }
+
+  const payload = Object.hasOwn(command, "payload") ? command.payload : {};
+  const fields = operationPayloads[operation];
+  const keys = Object.keys(fields);
+  if (!isRecord(payload) || Reflect.ownKeys(payload).length !== keys.length ||
+      keys.some((key) => !Object.hasOwn(payload, key) || !fields[key](payload[key]))) {
+    return { operation, ok: false, code: "invalid-payload", message: `Invalid payload for ${operation}.` };
+  }
+  return { operation, ok: true, data: { ...payload } };
+}
+
+// A future codec can translate semantic objects to/from transport bytes for
+// either text or binary firmware. There is currently no agreed wire format.
+export function encodeCommand() {
+  throw new Error("Firmware command encoding is not implemented.");
+}
+
+export function decodeResponse() {
+  throw new Error("Firmware response decoding is not implemented.");
+}

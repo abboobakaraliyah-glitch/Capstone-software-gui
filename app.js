@@ -3,7 +3,7 @@
  *
  * This file owns the user interface, material profiles and simulation.
  * gcode.js owns image processing and prototype toolpath generation.
- * serial.js owns the USB permission placeholder (no hardware transmission).
+ * controller.js owns USB inspection and the controller operation boundary.
  */
 import {
   DEFAULT_MACHINE_SETTINGS,
@@ -17,13 +17,14 @@ import {
   generatePrototypeGcode,
   processImage
 } from "./gcode.js";
-import { selectSerialPort } from "./serial.js";
+import { createUsbController } from "./controller.js";
 import { drawWorkspace, getJobGeometry } from "./workspace.js";
 
 /** Convenience accessor for elements with unique IDs. */
 const element = (id) => document.getElementById(id);
 const numberValue = (id) => Number(element(id).value);
 const rasterPreview = document.createElement("canvas");
+const controller = createUsbController();
 
 const STORAGE_KEY = "lightlane_materials_v2";
 const GCODE_PREVIEW_LINES = 1000;
@@ -484,14 +485,15 @@ function startSimulation() {
 
 /** Select a port only; do not open it or transmit any commands. */
 async function chooseUsbPort() {
-  try {
-    await selectSerialPort();
-    element("connectionStatus").textContent = "Port selected · transmission disabled";
-    log("Serial port selected. No connection opened and no data transmitted.");
-  } catch (error) {
-    log(`USB selection: ${error.message}`);
-  }
+  const result = await controller.inspectPort();
+  log(result.ok ? "Serial port selected for inspection. No controller connection was opened." : result.message);
 }
+
+controller.subscribeStatus(({ connection }) => {
+  element("connectionStatus").textContent = connection === "port-selected"
+    ? "Port selected · controller disconnected"
+    : "Simulation · disconnected";
+});
 
 function wireEvents() {
   element("machineSettingsForm").addEventListener("submit", (event) => {
