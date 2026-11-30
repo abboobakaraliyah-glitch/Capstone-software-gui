@@ -104,6 +104,10 @@ input:focus, select:focus { outline: 2px solid #567fc5; outline-offset: 1px; }
 .legend { font-size: 11px; color: #b6c6e0; }
 .progress-panel { margin: 0; }
 .progress-panel h2 { margin: 0; }
+.jog-controls { margin: 14px 0 0; min-width: 0; border: 1px solid var(--border); border-radius: 9px; }
+.jog-controls label { margin-top: 0; }
+button.emergency-button { background: #77263b; border-color: #ce657c; font-weight: 700; }
+button.emergency-button:hover:not(:disabled) { background: #942c46; }
 .progress-track { height: 9px; margin-top: 12px; border-radius: 12px; background: #263650; overflow: hidden; }
 #progressBar { height: 100%; width: 0; background: linear-gradient(90deg, var(--blue), var(--purple)); transition: width .1s; }
 .layer-buttons { display: grid; gap: 8px; }

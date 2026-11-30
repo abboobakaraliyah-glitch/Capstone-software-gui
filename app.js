@@ -42,6 +42,7 @@ const state = {
   focusEstimate: null,
   selectedView: "all",
   simulationStatus: null,
+  startingSimulation: false,
   materials: loadMaterials(),
   machineSettings: loadMachineSettings()
 };
@@ -467,17 +468,39 @@ async function runSimulationOperation(operation, payload = {}) {
   return result.ok;
 }
 
+function simulationJobSettings() {
+  const percent = element("powerInput").valueAsNumber;
+  const feed = element("feedInput").valueAsNumber;
+  const travel = element("travelInput").valueAsNumber;
+  if (!state.processed || ![feed, travel].every((speed) => Number.isFinite(speed) && speed > 0) ||
+      !Number.isFinite(percent) || percent < 0 || percent > 100) return null;
+  return { percent, feed, travel };
+}
+
+const simulationButtons = {
+  simulationConnectButton: "connect",
+  simulationDisconnectButton: "disconnect",
+  simulationHomeButton: "home",
+  simulationPauseButton: "pauseJob",
+  simulationResumeButton: "resumeJob",
+  stopButton: "stopJob",
+  simulationEmergencyButton: "emergencyStop",
+  simulationRecoveryButton: "recoverEmergencyStop"
+};
+
 function updateSimulationControls() {
   const status = state.simulationStatus;
-  const mode = status?.machineState ?? "disconnected";
-  const stationary = ["ready", "stopped", "completed"].includes(mode);
-  element("simulationConnectButton").textContent = mode === "disconnected" ? "Connect simulator" : "Disconnect simulator";
-  element("simulationHomeButton").disabled = mode !== "idle" && !stationary;
-  element("simulateButton").disabled = !stationary || !state.processed;
-  element("simulationPauseButton").disabled = mode !== "running" && mode !== "paused";
-  element("simulationPauseButton").textContent = mode === "paused" ? "Resume simulation" : "Pause simulation";
-  element("stopButton").disabled = mode !== "running" && mode !== "paused";
-  element("simulationEmergencyButton").disabled = mode === "disconnected" || mode === "emergency-stopped";
+  const available = status?.availableOperations;
+  for (const [id, operation] of Object.entries(simulationButtons)) {
+    element(id).disabled = !available?.[operation] || (operation === "home" && state.startingSimulation);
+  }
+  element("simulateButton").disabled = !available?.prepareJob || state.startingSimulation || !simulationJobSettings();
+  const jogDisabled = !available?.jog || state.startingSimulation;
+  element("simulationJogDistance").disabled = jogDisabled;
+  document.querySelectorAll("[data-jog-axis]").forEach((button) => { button.disabled = jogDisabled; });
+  const playback = element("simulationPlaybackSpeed");
+  playback.disabled = !available?.setPlaybackSpeed || state.startingSimulation;
+  if (status) playback.value = String(status.playbackMultiplier);
 }
 
 function renderSimulation(status) {
@@ -493,26 +516,56 @@ function renderSimulation(status) {
   element("simulationPosition").textContent =
     `Virtual position: X ${mm(x)} · Y ${mm(y)} · Z ${mm(z)} mm · Virtual laser ${output}`;
   const fault = element("simulationFault");
-  fault.textContent = status.faults[0]?.message ?? (status.emergencyStopActive
-    ? "Virtual emergency stop latched. Disconnect and reconnect the simulator to reset it." : "");
+  fault.textContent = status.emergencyStopActive
+    ? "Virtual emergency stop latched. Connect if needed, then choose Recover simulator and home again."
+    : status.faults[0]?.message ?? "";
   fault.hidden = !fault.textContent;
   updateSimulationControls();
   if (previous && previous !== status.machineState) {
-    log(`Simulator: ${mode}.`);
+    const messages = {
+      disconnected: "Simulator disconnected.",
+      idle: previous === "emergency-stopped"
+        ? "Simulator recovered. Home before starting or jogging."
+        : "Simulator connected. Home before starting or jogging.",
+      homing: "Simulator homing started.",
+      ready: previous === "homing" ? "Simulator homing complete." : "",
+      running: previous === "paused" ? "Simulated job resumed." : "Simulated job started.",
+      paused: "Simulated job paused.",
+      stopped: "Simulated job stopped.",
+      completed: previous === "ready" ? "Simulation complete with no engraving motion." : "Simulated job complete.",
+      "emergency-stopped": previous === "disconnected"
+        ? "Simulator connected with virtual emergency stop still latched."
+        : "Virtual emergency stop latched. Pending simulation work cancelled.",
+      faulted: status.faults[0]?.message
+    };
+    if (messages[status.machineState]) log(messages[status.machineState]);
   }
 }
 
 async function startSimulation() {
-  if (!state.processed) return;
-  const operations = [
-    ["setLaserPower", { percent: element("powerInput").valueAsNumber }],
-    ["setEngravingSpeed", { mmPerMinute: element("feedInput").valueAsNumber }],
-    ["setTravelSpeed", { mmPerMinute: element("travelInput").valueAsNumber }],
-    ["prepareJob", { jobId: "current-raster" }],
-    ["startJob"]
-  ];
-  for (const [operation, payload] of operations) {
-    if (!await runSimulationOperation(operation, payload)) return;
+  if (state.startingSimulation) return;
+  const settings = simulationJobSettings();
+  if (!settings || !state.simulationStatus?.availableOperations.prepareJob) {
+    log("Simulation requires a connected, homed simulator, a valid raster and valid speed and power settings.");
+    return;
+  }
+  const { percent, feed, travel } = settings;
+  state.startingSimulation = true;
+  updateSimulationControls();
+  try {
+    const operations = [
+      ["setLaserPower", { percent }],
+      ["setEngravingSpeed", { mmPerMinute: feed }],
+      ["setTravelSpeed", { mmPerMinute: travel }],
+      ["prepareJob", { jobId: "current-raster" }],
+      ["startJob"]
+    ];
+    for (const [operation, payload] of operations) {
+      if (!await runSimulationOperation(operation, payload)) return;
+    }
+  } finally {
+    state.startingSimulation = false;
+    updateSimulationControls();
   }
 }
 
@@ -559,7 +612,10 @@ function wireEvents() {
 
   element("powerInput").addEventListener("input", updatePower);
   ["feedInput", "travelInput"].forEach((id) => {
-    element(id).addEventListener("input", invalidateGcode);
+    element(id).addEventListener("input", () => {
+      invalidateGcode();
+      updateSimulationControls();
+    });
   });
 
   ["referenceZInput", "thicknessInput", "offsetInput"].forEach((id) => {
@@ -573,19 +629,24 @@ function wireEvents() {
   element("copyGcodeButton").addEventListener("click", copyGcode);
   element("downloadButton").addEventListener("click", downloadGcode);
   element("simulateButton").addEventListener("click", startSimulation);
-  element("stopButton").addEventListener("click", () => runSimulationOperation("stopJob"));
-  element("simulationConnectButton").addEventListener("click", () => {
-    if (state.simulationStatus?.connection === "connected") {
-      runSimulationOperation("disconnect");
-    } else {
-      runSimulationOperation("connect", { baudRate: state.machineSettings.baudRate });
-    }
+  for (const [id, operation] of Object.entries(simulationButtons)) {
+    element(id).addEventListener("click", () => runSimulationOperation(operation,
+      operation === "connect" ? { baudRate: state.machineSettings.baudRate } : {}));
+  }
+  element("simulationPlaybackSpeed").addEventListener("change", async () => {
+    await runSimulationOperation("setPlaybackSpeed", { multiplier: numberValue("simulationPlaybackSpeed") });
+    updateSimulationControls();
   });
-  element("simulationHomeButton").addEventListener("click", () => runSimulationOperation("home"));
-  element("simulationPauseButton").addEventListener("click", () => {
-    runSimulationOperation(state.simulationStatus.machineState === "paused" ? "resumeJob" : "pauseJob");
+  document.querySelectorAll("[data-jog-axis]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const axis = button.dataset.jogAxis;
+      const direction = Number(button.value);
+      const distanceMm = numberValue("simulationJogDistance");
+      if (await runSimulationOperation("jog", { axis, direction, distanceMm })) {
+        log(`Virtual jog ${axis.toUpperCase()}${direction > 0 ? "+" : "−"} ${distanceMm} mm.`);
+      }
+    });
   });
-  element("simulationEmergencyButton").addEventListener("click", () => runSimulationOperation("emergencyStop"));
   element("connectButton").addEventListener("click", chooseUsbPort);
 
   document.querySelectorAll("[data-view]").forEach((button) => {

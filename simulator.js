@@ -61,6 +61,7 @@ export function createSimulator({
   let power = 50;
   let engravingSpeed = 800;
   let travelSpeed = 2000;
+  let playbackMultiplier = 1;
   let progress = 0;
   let laserEnabled = false;
   let interlockClosed = true;
@@ -70,6 +71,27 @@ export function createSimulator({
   let run;
   let timer;
   let generation = 0;
+
+  function availableOperations() {
+    const connected = machineState !== "disconnected";
+    const stationary = STATIONARY.has(machineState) && homed;
+    const running = machineState === "running";
+    const paused = machineState === "paused";
+    return {
+      connect: !connected,
+      disconnect: connected,
+      home: machineState === "idle" || stationary,
+      jog: stationary,
+      prepareJob: stationary,
+      startJob: machineState === "ready" && stationary && Boolean(prepared),
+      pauseJob: running,
+      resumeJob: paused && Boolean(run),
+      stopJob: running || paused,
+      emergencyStop: connected && !emergencyStopActive,
+      recoverEmergencyStop: connected && emergencyStopActive && interlockClosed,
+      setPlaybackSpeed: !running && !paused
+    };
+  }
 
   function status() {
     return Object.freeze({
@@ -83,7 +105,8 @@ export function createSimulator({
       travelSpeedMmPerMinute: travelSpeed,
       laserEnabled,
       faults: Object.freeze(fault ? [fault] : []),
-      interlockClosed, emergencyStopActive
+      interlockClosed, emergencyStopActive, playbackMultiplier,
+      availableOperations: Object.freeze(availableOperations())
     });
   }
 
@@ -163,7 +186,7 @@ export function createSimulator({
   function tick() {
     try {
       const now = clock.now();
-      run.budget += Math.max(0, now - run.lastTick);
+      run.budget += Math.max(0, now - run.lastTick) * run.playbackMultiplier;
       run.lastTick = now;
       for (let count = 0; count < MAX_SEGMENTS_PER_TICK; count += 1) {
         const segment = run.segment ??= nextSegment();
@@ -234,6 +257,16 @@ export function createSimulator({
       const failure = (code, message) => ({ operation, ok: false, code, message });
       const invalidState = () => failure("invalid-state", `${operation} is unavailable while the simulator is ${machineState}.`);
       const stationary = STATIONARY.has(machineState);
+      const available = availableOperations();
+      if (Object.hasOwn(available, operation) && !available[operation]) {
+        if (operation === "recoverEmergencyStop" && emergencyStopActive && !interlockClosed) {
+          return failure("interlock-open", "Close the virtual interlock before recovering.");
+        }
+        if (operation === "startJob" && stationary && !prepared) {
+          return failure("invalid-job", "Prepare a valid simulation job before starting.");
+        }
+        return invalidState();
+      }
 
       switch (operation) {
         case "getStatus":
@@ -246,14 +279,16 @@ export function createSimulator({
             return failure("invalid-configuration", error.message);
           }
         case "connect":
-          if (machineState !== "disconnected") return invalidState();
           try {
             machine = validateMachineSettings({ ...getMachineSettings(), baudRate: data.baudRate });
           } catch (error) {
             return failure("invalid-configuration", error.message);
           }
-          emergencyStopActive = false;
           fault = null;
+          if (emergencyStopActive) {
+            machineState = "emergency-stopped";
+            break;
+          }
           machineState = "idle";
           if (!interlockClosed) {
             enterFault("interlock-open", "Close the simulated interlock before reconnecting.");
@@ -269,13 +304,31 @@ export function createSimulator({
           machineState = "disconnected";
           break;
         case "home":
-          if (machineState !== "idle" && !stationary) return invalidState();
           abandonWork();
           homed = false;
           progress = 0;
           machineState = "homing";
           homeAxis(0);
           return success();
+        case "jog": {
+          const { axis, direction, distanceMm } = data;
+          const min = axis === "z" ? VIRTUAL_Z.minMm : 0;
+          const max = axis === "z" ? VIRTUAL_Z.maxMm : machine[axis === "x" ? "workspaceXmm" : "workspaceYmm"];
+          const delta = direction * distanceMm;
+          const target = position[axis] + delta;
+          // Snap only arithmetic roundoff at a boundary, for example 0.2 + 0.1.
+          const tolerance = Math.min(distanceMm * 1e-9,
+            Math.max(Math.abs(position[axis]), distanceMm) * Number.EPSILON);
+          if (target < min - tolerance || target > max + tolerance || target === position[axis]) {
+            return failure("out-of-bounds", `Virtual ${axis.toUpperCase()} jog exceeds the ${min}–${max} mm range or position precision.`);
+          }
+          position[axis] = Math.min(max, Math.max(min, target));
+          laserEnabled = false;
+          break;
+        }
+        case "setPlaybackSpeed":
+          playbackMultiplier = data.multiplier;
+          break;
         case "requestZPosition":
           if (!stationary || !homed) return invalidState();
           if (data.zMm < VIRTUAL_Z.minMm || data.zMm > VIRTUAL_Z.maxMm) {
@@ -292,7 +345,6 @@ export function createSimulator({
           if (operation === "setTravelSpeed") travelSpeed = data.mmPerMinute;
           break;
         case "prepareJob":
-          if (!stationary || !homed) return invalidState();
           try {
             prepared = snapshotJob(getJob(data.jobId), machine);
           } catch (error) {
@@ -303,36 +355,38 @@ export function createSimulator({
           machineState = "ready";
           break;
         case "startJob":
-          if (machineState !== "ready" || !prepared) return invalidState();
           if (power === 0 || prepared.engravingCount === 0) {
             complete();
             return success();
           }
-          run = { raster: prepared, segments: jobSegments(prepared), engravingSpeed, travelSpeed,
+          run = { raster: prepared, segments: jobSegments(prepared), engravingSpeed, travelSpeed, playbackMultiplier,
             segment: null, completed: 0, lastTick: 0, budget: 0 };
           prepared = undefined;
           resume();
           break;
         case "pauseJob":
-          if (machineState !== "running") return invalidState();
           cancelTimer();
           machineState = "paused";
           break;
         case "resumeJob":
-          if (machineState !== "paused") return invalidState();
           resume();
           break;
         case "stopJob":
-          if (machineState !== "running" && machineState !== "paused") return invalidState();
           abandonWork();
           machineState = "stopped";
           break;
         case "emergencyStop":
-          if (machineState === "disconnected") return invalidState();
           abandonWork();
           homed = false;
           emergencyStopActive = true;
           machineState = "emergency-stopped";
+          break;
+        case "recoverEmergencyStop":
+          emergencyStopActive = false;
+          fault = null;
+          position = { x: null, y: null, z: null };
+          progress = 0;
+          machineState = "idle";
           break;
         default:
           return failure("unsupported", "The simulator does not implement this operation.");

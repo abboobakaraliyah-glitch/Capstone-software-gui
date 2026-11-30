@@ -6,11 +6,20 @@
 import { isValidBaudRate } from "./config.js";
 
 const positive = (value) => Number.isFinite(value) && value > 0;
+export const JOG_DISTANCES_MM = Object.freeze([0.1, 1, 5, 10]);
+export const PLAYBACK_MULTIPLIERS = Object.freeze([1, 5, 10, 50, 100]);
+
 const operationPayloads = {
   connect: { baudRate: isValidBaudRate },
   disconnect: {},
   getConfiguration: {},
   home: {},
+  jog: {
+    axis: (value) => ["x", "y", "z"].includes(value),
+    direction: (value) => value === -1 || value === 1,
+    distanceMm: (value) => JOG_DISTANCES_MM.includes(value)
+  },
+  setPlaybackSpeed: { multiplier: (value) => PLAYBACK_MULTIPLIERS.includes(value) },
   requestZPosition: { zMm: Number.isFinite },
   setLaserPower: { percent: (value) => Number.isFinite(value) && value >= 0 && value <= 100 },
   setEngravingSpeed: { mmPerMinute: positive },
@@ -21,6 +30,7 @@ const operationPayloads = {
   resumeJob: {},
   stopJob: {},
   emergencyStop: {},
+  recoverEmergencyStop: {},
   getStatus: {}
 };
 

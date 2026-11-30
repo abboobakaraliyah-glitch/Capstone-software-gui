@@ -125,19 +125,46 @@
           <div class="legend">White = skip · Light = 1 pass · Darker = more passes</div>
           <div class="button-row"><button class="selected" data-view="all" type="button">All passes</button><button data-view="gray" type="button">Grayscale</button></div>
         </div>
-        <section class="panel progress-panel">
-          <div class="spread"><h2>Simulation only</h2><span id="progressLabel">Disconnected · 0%</span></div>
+        <section class="panel progress-panel" aria-labelledby="simulationHeading">
+          <div class="spread"><h2 id="simulationHeading">Machine operation · Simulation only</h2><span id="progressLabel">Disconnected · 0%</span></div>
           <div class="progress-track"><div id="progressBar"></div></div>
           <p id="simulationPosition" class="hint">Virtual position unavailable</p>
           <p id="simulationFault" class="hint warning" role="status" hidden></p>
           <div class="two-columns">
             <button id="simulationConnectButton" type="button">Connect simulator</button>
+            <button id="simulationDisconnectButton" type="button" disabled>Disconnect simulator</button>
             <button id="simulationHomeButton" type="button" disabled>Home simulator</button>
-            <button id="simulateButton" type="button" disabled>▶ Simulate job</button>
-            <button id="simulationPauseButton" type="button" disabled>Pause simulation</button>
-            <button id="stopButton" type="button" disabled>■ Stop simulation</button>
-            <button id="simulationEmergencyButton" type="button" disabled>Virtual emergency stop</button>
+            <button id="simulateButton" type="button" disabled>Start simulated job</button>
+            <button id="simulationPauseButton" type="button" disabled>Pause</button>
+            <button id="simulationResumeButton" type="button" disabled>Resume</button>
+            <button id="stopButton" type="button" disabled>Stop</button>
           </div>
+          <div class="two-columns">
+            <button id="simulationEmergencyButton" class="emergency-button" type="button" disabled>Virtual emergency stop</button>
+            <button id="simulationRecoveryButton" type="button" disabled>Recover simulator</button>
+          </div>
+          <label for="simulationPlaybackSpeed">Playback speed (simulation only)</label>
+          <select id="simulationPlaybackSpeed">
+            <option value="1">1×</option><option value="5">5×</option><option value="10">10×</option>
+            <option value="50">50×</option><option value="100">100×</option>
+          </select>
+          <fieldset class="jog-controls">
+            <legend>Manual XYZ jog</legend>
+            <label for="simulationJogDistance">Jog distance</label>
+            <select id="simulationJogDistance">
+              <option value="0.1">0.1 mm</option><option value="1" selected>1 mm</option>
+              <option value="5">5 mm</option><option value="10">10 mm</option>
+            </select>
+            <div class="two-columns">
+              <button type="button" data-jog-axis="x" value="1" disabled>X+</button>
+              <button type="button" data-jog-axis="x" value="-1" disabled>X−</button>
+              <button type="button" data-jog-axis="y" value="1" disabled>Y+</button>
+              <button type="button" data-jog-axis="y" value="-1" disabled>Y−</button>
+              <button type="button" data-jog-axis="z" value="1" disabled>Z+</button>
+              <button type="button" data-jog-axis="z" value="-1" disabled>Z−</button>
+            </div>
+            <p class="hint">Positive directions are X right, Y toward the front and Z up.</p>
+          </fieldset>
         </section>
       </section>
 

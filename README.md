@@ -21,6 +21,7 @@ Project folder/
 ├── simulator.js # Virtual machine state, homing and timed raster execution
 ├── raster.js    # Shared sample centres and pass traversal
 ├── serial.js    # Web Serial feature detection and port selection
+├── tests/       # Browser-run simulator and application regression tests
 └── README.md    # Setup, module guide and integration notes
 ```
 
@@ -54,7 +55,7 @@ correctly if you open the HTML directly as a `file://` URL, so use a local serve
 - Saved material profiles (thickness and focus offset) via browser localStorage
 - Calculated focal Z coordinate, using an explicitly provisional convention
 - Read-only prototype G-code preview with line count, copy and download
-- Browser-only simulated homing, position, job progress and controls
+- Browser-only machine operations with homing, XYZ jogging, job playback and explicit emergency-stop recovery
 - Web Serial **port selection only**, with no serial connection or transmission
 
 ## Grayscale and engraving passes
@@ -132,10 +133,12 @@ operations return `unsupported` after payload validation.
 | `connect` | `{ baudRate }` requested positive integer |
 | `disconnect`, `getConfiguration`, `getStatus`, `home` | Empty or omitted |
 | `requestZPosition` | `{ zMm }` finite coordinate |
+| `jog` | `{ axis, direction, distanceMm }` with lowercase `x`, `y` or `z`, direction ±1, and 0.1, 1, 5 or 10 mm |
+| `setPlaybackSpeed` | `{ multiplier }` of 1, 5, 10, 50 or 100 |
 | `setLaserPower` | `{ percent }` from 0 to 100 |
 | `setEngravingSpeed`, `setTravelSpeed` | `{ mmPerMinute }` finite and positive |
 | `prepareJob` | `{ jobId }` non-empty reference to an application job |
-| `startJob`, `pauseJob`, `resumeJob`, `stopJob`, `emergencyStop` | Empty or omitted |
+| `startJob`, `pauseJob`, `resumeJob`, `stopJob`, `emergencyStop`, `recoverEmergencyStop` | Empty or omitted |
 
 Status snapshots include connection, operating and homing states, XYZ in
 millimetres, progress and requested power percentages, laser enable, faults,
@@ -152,29 +155,63 @@ compatibility with firmware still requires confirmation.
 
 ## Browser simulation
 
-Use **Connect simulator**, **Home simulator**, then **Simulate job**. The USB
-inspection button is independent. The simulator snapshots the workspace on
-connection and the processed raster when preparing a job. Saving changed
-machine settings disconnects the simulator so the next connection can use them.
+Use **Connect simulator** and **Home simulator** in the simulation-only machine
+operation panel. Homing follows Y, X, then Z and establishes virtual position
+(0,0,0). Load a raster that fits the workspace and choose **Start simulated job**.
+The simulator snapshots the workspace on connection and the raster at job
+preparation. Saving changed machine settings disconnects the simulator so the
+next connection can use them.
 
-The simulator starts disconnected, connects idle, and homes Y, X, then Z
-before becoming ready. Virtual home is (0,0,0). An explicit virtual Z
-request can use the simulator-only 0–20 mm range after homing. The focus
-estimate never supplies virtual or physical Z positions.
+After homing, select 0.1, 1, 5 or 10 mm and use the ± buttons to jog.
+Positive X moves right, positive Y moves toward the front, and positive
+Z moves up. XY limits come from the connected simulator's workspace and
+virtual Z spans 0–20 mm. A move outside these limits is rejected and leaves
+position unchanged. Jogging keeps the virtual laser off. The focus estimate
+has no effect on virtual positioning.
 
-From ready, a prepared job can run, pause, resume, stop, or complete. Stopped
-and completed sessions can prepare a new job. Disconnect cancels pending
-work. Virtual emergency stop and faults cancel work and require a disconnect
-and reconnect before homing again. The simulated interlock can be exercised
-through the simulator's test input. Closing it never restarts a job.
+Pause is available while running. Resume continues a paused job from its last
+simulated position and progress. Stop cancels a running or paused job, and
+starting again prepares a fresh run. Homing and jogging are disabled while a
+job is running or paused. Disconnect cancels pending work and clears homing.
+The simulator publishes operation availability and validates commands at
+execution time. The activity log records transitions, jogs and errors.
+
+**Virtual emergency stop** cancels pending work, switches off the virtual
+laser and clears homing. Its latch survives disconnect and reconnect within
+the current page session. Connect if needed, choose **Recover simulator**,
+then home again. Recovery discards the interrupted job. With the virtual
+interlock open, recovery is blocked until it closes. The simulated interlock
+is a test input. Physical emergency stop and interlock protection require
+independent hardware.
 
 Simulation and prototype export traverse the same pass cells and sample
 centres. The simulator lazily processes timed travel and engraving segments in
-bounded batches. Progress counts completed pixel-pass operations. Speed
-settings affect travel and engraving time. The model uses constant speed and
-a virtual dwell at the first sample of a run. Blank and zero-power jobs
+bounded batches. Progress counts completed pixel-pass operations. The
+simulation-only playback selector defaults to 1× and also offers 5×, 10×, 50×
+and 100×. The selected multiplier applies for the whole run and the selector
+is disabled during execution and pause. It scales elapsed simulation time
+while preserving requested speeds, power, geometry, passes and prototype
+G-code. The model uses constant speed and a virtual dwell at the first sample
+of a run. Blank and zero-power jobs
 complete immediately with the virtual laser off. Browser scheduling, dwell
 and motion estimates are illustrative and require no hardware.
+
+## Phase 2.9 verification
+
+Open `tests/phase-2.9.html` with Live Server to run the controller and application
+tests. The page lists passing groups or the first failure. For a manual check
+in `index.html`:
+
+1. Connect, home and verify the virtual position is (0,0,0). Try each jog
+   distance and all six directions. Try a negative jog at zero and check the
+   activity log for the rejection.
+2. Import a PNG or JPG with dark marks, generate prototype G-code, and cycle
+   through the playback speeds. Confirm the generated preview stays intact.
+3. Start at 1×, pause, resume and stop. Confirm home and jog are disabled
+   during playback and pause. Restart the same raster at 100× and watch progress.
+4. Press **Virtual emergency stop** during homing or a longer job. Disconnect,
+   reconnect and confirm the latch remains. Choose **Recover simulator**, home,
+   then start a fresh run. Confirm the USB status still shows disconnected.
 
 ## Hardware and firmware integration still required
 
