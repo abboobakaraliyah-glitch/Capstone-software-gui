@@ -46,10 +46,10 @@ correctly if you open the HTML directly as a `file://` URL, so use a local serve
 - Adjustable workpiece dimensions and raster spacing
 - Metric workspace preview with editable X/Y job placement, centring and reset
 - Browser-local Machine Settings for the software X/Y workspace and requested baud rate
-- Engraving speed, travel speed and prototype laser power controls
+- Engraving speed, travel speed and requested laser power (0–100%)
 - Saved material profiles (thickness and focus offset) via browser localStorage
 - Calculated focal Z coordinate, using an explicitly provisional convention
-- Prototype G-code generation and file download
+- Read-only prototype G-code preview with line count, copy and download
 - UI-only simulation progress
 - Web Serial **port selection only**, with no serial connection or transmission
 
@@ -85,6 +85,28 @@ top-left of the preview. Positive X points right and positive Y points toward
 the front. A job may touch the workspace edges. Jobs that extend past an edge
 block simulation and export. Prototype XY moves use the same placement and
 target raster sample centres.
+
+## Requested power, focus and prototype export
+
+Requested laser power defaults to 50%, equivalent to the previous prototype
+setting of S500. Export converts the percentage to a provisional integer
+S value by multiplying by 10 and rounding. This is an unverified encoding.
+Measured optical output and firmware PWM duty cycle require calibration.
+At 0% the export contains no laser-on or engraving motion instructions.
+
+The unverified focus estimate adds the assumed bed reference Z, material
+thickness, and signed focus offset, all in millimetres. Profiles continue
+to store thickness and offset under the existing browser storage key.
+Reference Z is an assumed coordinate, while optical focal distance is the
+physical gap from the optics to the surface. The approximately 10 mm Z
+travel is tentative. The estimate is displayed without clamping and appears
+only as a comment in the prototype export. Focus calibration is pending.
+
+Generate prototype G-code to view the total line count and the first 1,000
+lines in a scrollable preview. Copy and Download use the complete generated
+file. Copy requires clipboard access on a secure page such as HTTPS or
+localhost. Download remains available if clipboard access is denied.
+Editing job settings clears the preview and requires regeneration.
 
 ## Hardware and firmware integration still required
 

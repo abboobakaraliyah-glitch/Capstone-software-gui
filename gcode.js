@@ -144,7 +144,9 @@ export function calculateTargetZ(referenceZ, thicknessMm, focusOffsetMm) {
   if (![referenceZ, thicknessMm, focusOffsetMm].every(Number.isFinite) || thicknessMm < 0) {
     throw new Error("Enter valid Z reference, thickness, and focus offset values.");
   }
-  return referenceZ + thicknessMm + focusOffsetMm;
+  const estimate = referenceZ + thicknessMm + focusOffsetMm;
+  if (!Number.isFinite(estimate)) throw new Error("The focus estimate must be finite.");
+  return estimate;
 }
 
 /** Ensure an entered number is within an explicitly supported prototype range. */
@@ -152,6 +154,12 @@ function requireRange(label, value, minimum, maximum) {
   if (!Number.isFinite(value) || value < minimum || value > maximum) {
     throw new Error(`${label} must be between ${minimum} and ${maximum}.`);
   }
+}
+
+/** Provisional export encoding only. Firmware PWM and optical output are unverified. */
+export function encodePrototypePower(powerPercent) {
+  requireRange("Requested laser power (%)", powerPercent, 0, 100);
+  return Math.round(powerPercent * 10);
 }
 
 /** Keep ordinary three-decimal formatting when it stays within the job. */
@@ -186,10 +194,9 @@ function formatSamplePosition(index, samples, start, end) {
  * overscan, acceleration, laser timing, motion limits, or safety interlocks.
  */
 export function generatePrototypeGcode(processed, settings) {
-  requireRange("Laser power", settings.power, 0, 1000);
+  const prototypePower = encodePrototypePower(settings.powerPercent);
   requireRange("Engraving speed", settings.feed, 10, 10000);
   requireRange("Travel speed", settings.travel, 10, 10000);
-  requireRange("Z speed", settings.zFeed, 1, 10000);
   if (!Number.isFinite(settings.targetZ)) {
     throw new Error("Target Z must be a valid number.");
   }
@@ -203,7 +210,8 @@ export function generatePrototypeGcode(processed, settings) {
     "; Review toolpath, units, axis limits, laser commands and firmware compatibility",
     `; Job origin: X${xMm} Y${yMm} mm (+X right, +Y toward the front)`,
     `; Raster: ${columns} x ${rows} pixels; ${maxPasses} maximum passes`,
-    `; Proposed focal Z: ${settings.targetZ.toFixed(3)} mm (NOT commanded)`,
+    `; Unverified focus Z estimate: ${settings.targetZ} mm (metadata only)`,
+    `; Requested power: ${settings.powerPercent}% (provisional, unverified S${prototypePower})`,
     `; Requested travel speed: ${settings.travel} mm/min (controller G0 speed may differ)`,
     "G21 ; units: millimetres",
     "G90 ; absolute positioning",
@@ -212,7 +220,7 @@ export function generatePrototypeGcode(processed, settings) {
 
   let engravedPixels = 0;
 
-  for (let pass = 1; pass <= maxPasses; pass += 1) {
+  for (let pass = 1; pass <= maxPasses && prototypePower > 0; pass += 1) {
     lines.push(`; --- PASS ${pass} / ${maxPasses} ---`);
 
     for (let row = 0; row < rows; row += 1) {
@@ -232,7 +240,7 @@ export function generatePrototypeGcode(processed, settings) {
         if (shouldEngrave) {
           if (!laserOn) {
             lines.push(`G0 X${x} Y${y}`);
-            lines.push(`M3 S${Math.round(settings.power)}`);
+            lines.push(`M3 S${prototypePower}`);
             laserOn = true;
           } else {
             lines.push(`G1 X${x} Y${y} F${settings.feed}`);

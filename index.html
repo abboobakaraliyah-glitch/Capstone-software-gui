@@ -50,7 +50,7 @@
           <input id="passesInput" type="number" min="1" max="8" step="1" value="3">
           <label for="contrastInput">Contrast <span id="contrastValue" aria-hidden="true">100%</span></label>
           <div class="contrast-slider">
-            <input id="contrastInput" type="range" min="50" max="200" value="100" aria-describedby="contrastNeutral">
+            <input id="contrastInput" class="percentage-input" type="range" min="50" max="200" value="100" aria-describedby="contrastNeutral">
             <div class="contrast-scale">
               <span>50%</span>
               <span id="contrastNeutral">100%<small>Neutral</small></span>
@@ -59,8 +59,14 @@
             </div>
           </div>
           <button id="resetContrastButton" type="button">Reset contrast</button>
-          <label for="powerInput">Laser power (prototype S value: 0–1000)</label>
-          <input id="powerInput" type="number" min="0" max="1000" value="500">
+          <label for="powerInput">Requested laser power <span id="powerValue" aria-hidden="true">50%</span></label>
+          <div class="contrast-slider">
+            <input id="powerInput" class="percentage-input" type="range" min="0" max="100" step="1" value="50" aria-describedby="powerHint">
+            <div class="power-scale" aria-hidden="true">
+              <span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span>
+            </div>
+          </div>
+          <p id="powerHint" class="hint">The prototype uses a provisional, unverified S range of 0–1000. Measured optical output and firmware PWM duty cycle remain unverified.</p>
           <label for="feedInput">Engraving speed (mm/min)</label>
           <input id="feedInput" type="number" min="10" max="10000" value="800">
           <label for="travelInput">Travel speed (mm/min)</label>
@@ -76,6 +82,7 @@
             <div><label for="thicknessInput">Thickness (mm)</label><input id="thicknessInput" type="number" min="0" step="0.1" value="3"></div>
             <div><label for="offsetInput">Focus offset (mm)</label><input id="offsetInput" type="number" step="0.1" value="0"></div>
           </div>
+          <p class="hint">Thickness is the height of the material above the bed. Focus offset is a signed adjustment added to the estimate.</p>
           <label for="materialName">New material name</label>
           <input id="materialName" placeholder="e.g. Birch plywood 3 mm">
           <div class="two-columns">
@@ -133,23 +140,28 @@
         </section>
         <section class="panel">
           <h2>05 · Z-axis focus</h2>
-          <label for="referenceZInput">Reference focal Z at bed (mm)</label>
+          <label for="referenceZInput">Reference Z at bed (mm)</label>
           <input id="referenceZInput" type="number" step="0.1" value="30">
-          <label for="zFeedInput">Z travel speed (mm/min)</label>
-          <input id="zFeedInput" type="number" min="1" value="300">
-          <label for="targetZInput">Calculated target Z (mm)</label>
+          <p class="hint">Reference Z is the assumed coordinate when focused at the bed. Optical focal distance is the physical gap from the optics to the surface.</p>
+          <label for="targetZInput">Unverified focus Z estimate (mm)</label>
           <input id="targetZInput" readonly>
-          <p class="hint">Assumes +Z raises the head. Target Z = reference Z + thickness + offset. This must be calibrated to your actual machine.</p>
+          <p class="hint">Estimate = reference Z + thickness + focus offset</p>
+          <p id="focusCalculation" class="hint" role="status"></p>
+          <p class="hint warning">Focus calibration is pending. The prototype assumes +Z raises the head. Approximately 10 mm of Z travel is tentative and does not limit this estimate. The estimate is exported as a comment only.</p>
         </section>
         <section class="panel">
           <h2>06 · Generate &amp; export</h2>
           <div class="stack">
             <button id="generateButton" class="primary" type="button" disabled>Generate prototype G-code</button>
+            <button id="copyGcodeButton" type="button" disabled>Copy G-code</button>
             <button id="downloadButton" type="button" disabled>↓ Download .gcode</button>
             <button type="button" disabled>Send to controller · not implemented</button>
           </div>
-          <p id="gcodeInfo" class="hint">No G-code generated.</p>
-          <p class="hint warning">Prototype G-code only. Do not operate an energized laser using this output without independent firmware, toolpath and safety validation.</p>
+          <p id="gcodeInfo" class="hint" role="status">No G-code generated.</p>
+          <p id="gcodeWarning" class="hint warning">Unvalidated prototype. Do not execute this G-code on physical hardware.</p>
+          <label for="gcodePreview">Prototype G-code preview</label>
+          <textarea id="gcodePreview" rows="12" wrap="off" readonly spellcheck="false" aria-describedby="gcodeWarning gcodeInfo"></textarea>
+          <p id="gcodeCopyStatus" class="hint" role="status" hidden></p>
         </section>
         <section class="panel"><h2>Activity log</h2><pre id="activityLog" aria-live="polite">Ready. Hardware transmission is disabled.</pre></section>
       </aside>

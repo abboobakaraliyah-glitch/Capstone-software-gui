@@ -26,6 +26,7 @@ const numberValue = (id) => Number(element(id).value);
 const rasterPreview = document.createElement("canvas");
 
 const STORAGE_KEY = "lightlane_materials_v2";
+const GCODE_PREVIEW_LINES = 1000;
 const DEFAULT_MATERIALS = [
   { name: "Birch plywood · 3 mm", thickness: 3, offset: 0 },
   { name: "Acrylic · 5 mm", thickness: 5, offset: 0 }
@@ -36,6 +37,7 @@ const state = {
   image: null,
   processed: null,
   gcode: null,
+  focusEstimate: null,
   selectedView: "all",
   simulationTimer: null,
   materials: loadMaterials(),
@@ -89,11 +91,11 @@ function renderMaterials(selectedIndex = 0) {
     option.textContent = "Custom material";
     option.value = "";
     dropdown.append(option);
+    updateFocus();
   } else {
     dropdown.value = String(selectedIndex);
     applySelectedMaterial();
   }
-  updateFocus();
 }
 
 function applySelectedMaterial() {
@@ -107,8 +109,8 @@ function applySelectedMaterial() {
 
 function addMaterial() {
   const name = element("materialName").value.trim();
-  const thickness = numberValue("thicknessInput");
-  const offset = numberValue("offsetInput");
+  const thickness = element("thicknessInput").valueAsNumber;
+  const offset = element("offsetInput").valueAsNumber;
 
   if (!name || name.length > 80) {
     alert("Enter a material name between 1 and 80 characters.");
@@ -151,17 +153,26 @@ function deleteMaterial() {
 
 /** Compute a proposed Z coordinate; no actual machine movement occurs. */
 function updateFocus() {
+  const reference = element("referenceZInput").valueAsNumber;
+  const thickness = element("thicknessInput").valueAsNumber;
+  const offset = element("offsetInput").valueAsNumber;
+  const output = element("targetZInput");
+  const calculation = element("focusCalculation");
   try {
-    const target = calculateTargetZ(
-      numberValue("referenceZInput"),
-      numberValue("thicknessInput"),
-      numberValue("offsetInput")
-    );
-    element("targetZInput").value = target.toFixed(2);
-  } catch {
-    element("targetZInput").value = "Invalid";
+    state.focusEstimate = calculateTargetZ(reference, thickness, offset);
+    output.value = Number(state.focusEstimate.toPrecision(12));
+    calculation.textContent = `${reference} mm + ${thickness} mm + (${offset} mm) ≈ ${output.value} mm`;
+  } catch (error) {
+    state.focusEstimate = null;
+    output.value = "";
+    calculation.textContent = error.message;
   }
+  updateGenerateAvailability();
   invalidateGcode();
+}
+
+function updateGenerateAvailability() {
+  element("generateButton").disabled = !state.processed || state.focusEstimate === null;
 }
 
 function readImageSettings() {
@@ -182,6 +193,14 @@ function updateContrast() {
   element("contrastValue").textContent = percentage;
   slider.setAttribute("aria-valuetext", percentage);
   reprocessImage();
+}
+
+function updatePower() {
+  const slider = element("powerInput");
+  const percentage = `${slider.valueAsNumber}%`;
+  element("powerValue").textContent = percentage;
+  slider.setAttribute("aria-valuetext", percentage);
+  invalidateGcode();
 }
 
 function setJobPosition(xMm, yMm) {
@@ -271,9 +290,13 @@ async function loadImage(file) {
 }
 
 function invalidateGcode() {
+  const hadGcode = state.gcode !== null;
   state.gcode = null;
+  element("gcodePreview").value = "";
+  element("copyGcodeButton").disabled = true;
   element("downloadButton").disabled = true;
-  element("gcodeInfo").textContent = "Settings changed; generate new G-code.";
+  element("gcodeCopyStatus").hidden = true;
+  if (hadGcode) element("gcodeInfo").textContent = "Settings changed. Generate new prototype G-code.";
 }
 
 /** Update the validated job, raster and action availability together. */
@@ -298,7 +321,7 @@ function reprocessImage() {
 
   showJobValidation(errorMessage);
   element("sizeInfo").textContent = job ? `${job.widthMm} × ${job.heightMm} mm` : "Invalid job settings";
-  element("generateButton").disabled = !state.processed;
+  updateGenerateAvailability();
   element("simulateButton").disabled = !state.processed;
 
   if (state.processed) {
@@ -355,27 +378,61 @@ function buildGcode() {
     alert(state.image ? element("imageStats").textContent : "Upload an image before generating G-code.");
     return;
   }
+  if (state.focusEstimate === null) return;
 
+  invalidateGcode();
   try {
     state.gcode = generatePrototypeGcode(state.processed, {
-      power: numberValue("powerInput"),
+      powerPercent: element("powerInput").valueAsNumber,
       feed: numberValue("feedInput"),
       travel: numberValue("travelInput"),
-      zFeed: numberValue("zFeedInput"),
-      targetZ: calculateTargetZ(
-        numberValue("referenceZInput"),
-        numberValue("thicknessInput"),
-        numberValue("offsetInput")
-      )
+      targetZ: state.focusEstimate
     });
 
-    element("downloadButton").disabled = false;
-    element("gcodeInfo").textContent = `${state.gcode.lineCount.toLocaleString()} lines · ${state.gcode.engravedPixels.toLocaleString()} pixel-pass operations`;
+    renderGcodePreview();
     log("Generated prototype G-code. Hardware execution remains disabled.");
   } catch (error) {
     alert(error.message);
     log(`G-code error: ${error.message}`);
   }
+}
+
+function renderGcodePreview() {
+  const { text, lineCount, engravedPixels } = state.gcode;
+  const preview = element("gcodePreview");
+  let info = `${lineCount.toLocaleString()} lines · ${engravedPixels.toLocaleString()} pixel-pass operations`;
+  if (lineCount > GCODE_PREVIEW_LINES) {
+    // Find the prefix without splitting the full export into a second array.
+    let end = 0;
+    for (let line = 0; line < GCODE_PREVIEW_LINES; line += 1) {
+      end = text.indexOf("\n", end) + 1;
+    }
+    preview.value = text.slice(0, end);
+    info += `. Showing the first ${GCODE_PREVIEW_LINES.toLocaleString()} lines. Copy and download include the complete file.`;
+  } else {
+    preview.value = text;
+  }
+  preview.scrollTop = 0;
+  preview.scrollLeft = 0;
+  element("gcodeInfo").textContent = info;
+  element("downloadButton").disabled = false;
+  element("copyGcodeButton").disabled = false;
+}
+
+async function copyGcode() {
+  const generated = state.gcode;
+  if (!generated) return;
+  let message;
+  try {
+    await navigator.clipboard.writeText(generated.text);
+    message = "Complete prototype G-code copied.";
+  } catch {
+    message = "Clipboard access is unavailable or was denied. Download the complete file instead.";
+  }
+  if (state.gcode !== generated) return;
+  const status = element("gcodeCopyStatus");
+  status.textContent = message;
+  status.hidden = false;
 }
 
 function downloadGcode() {
@@ -465,7 +522,8 @@ function wireEvents() {
   element("centerJobButton").addEventListener("click", centerJob);
   element("resetJobPositionButton").addEventListener("click", () => setJobPosition(0, 0));
 
-  ["powerInput", "feedInput", "travelInput", "zFeedInput"].forEach((id) => {
+  element("powerInput").addEventListener("input", updatePower);
+  ["feedInput", "travelInput"].forEach((id) => {
     element(id).addEventListener("input", invalidateGcode);
   });
 
@@ -477,6 +535,7 @@ function wireEvents() {
   element("saveMaterialButton").addEventListener("click", addMaterial);
   element("deleteMaterialButton").addEventListener("click", deleteMaterial);
   element("generateButton").addEventListener("click", buildGcode);
+  element("copyGcodeButton").addEventListener("click", copyGcode);
   element("downloadButton").addEventListener("click", downloadGcode);
   element("simulateButton").addEventListener("click", startSimulation);
   element("stopButton").addEventListener("click", stopSimulation);
@@ -494,5 +553,6 @@ wireEvents();
 renderMachineSettings();
 renderMaterials();
 updateContrast();
+updatePower();
 new ResizeObserver(renderWorkspace).observe(element("previewCanvas"));
 log("Application initialized. Controller commands are disabled.");
