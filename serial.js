@@ -6,12 +6,20 @@
  * flow control, command buffering, disconnection handling and safety behaviour.
  */
 
+export function serialAvailability(context = globalThis) {
+  if (!context.isSecureContext) {
+    return { available: false, message: "USB inspection requires HTTPS or a local server on localhost. Simulation is available." };
+  }
+  if (typeof context.navigator?.serial?.requestPort !== "function") {
+    return { available: false, message: "Web Serial is unavailable in this browser or its current settings. Simulation is available." };
+  }
+  return { available: true, message: "" };
+}
+
 /** Ask the user to select a serial port, without opening it or sending data. */
 export async function selectSerialPort() {
-  if (typeof globalThis.navigator?.serial?.requestPort !== "function") {
-    throw new DOMException("Web Serial is unavailable in this browser or page. Port inspection requires Web Serial on localhost or HTTPS.", "NotSupportedError");
-  }
-
+  const availability = serialAvailability();
+  if (!availability.available) throw new DOMException(availability.message, "NotSupportedError");
   // Browser permission is always initiated by an explicit user action.
   return navigator.serial.requestPort();
 }

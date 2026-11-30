@@ -4,6 +4,7 @@ import { selectSerialPort } from "../serial.js";
 import { JOG_DISTANCES_MM, PLAYBACK_MULTIPLIERS } from "../protocol.js";
 import { calculateTargetZ, generatePrototypeGcode, processImage } from "../gcode.js";
 import { drawWorkspace, drawWorkspaceTelemetry, getJobGeometry } from "../workspace.js";
+import { integrationTests } from "./phase-2.12.js";
 
 const results = document.getElementById("results");
 const assert = (condition, message) => {
@@ -695,21 +696,28 @@ async function testButtons() {
   assert(field("connectionStatus").textContent.includes("controller disconnected"), "USB status unaffected");
 }
 
-try {
-  for (const [name, test] of [
+const groups = [
     ["Controller operations, bounds, recovery and stale timers", testOperations],
     ["Playback duration, path, G-code and high-speed cancellation", testPlayback],
     ["Live interpolation, laser activity, engraving trail and ETA", testLiveTelemetry],
     ["Marker projection on a non-square workspace boundary", testWorkspaceProjection],
     ["Safety latches, telemetry, recovery and cancellation at all playback speeds", testSafetyFaults],
     ["Image processing, workspace, focus and USB regression checks", testPreviousFeatures],
-    ["Machine operation controls in the actual application", testButtons]
-  ]) {
-    await test();
-    results.textContent += "\nPASS " + name;
+    ["Machine operation controls in the actual application", testButtons],
+    ...integrationTests
+];
+let passed = 0;
+let failed = 0;
+results.textContent = navigator.userAgent;
+for (const [name, test] of groups) {
+  try {
+    const measurement = await test();
+    passed += 1;
+    results.textContent += "\nPASS " + name + (measurement ? " · " + measurement : "");
+  } catch (error) {
+    failed += 1;
+    results.textContent += "\nFAIL " + name + "\n" + error.stack;
   }
-  results.dataset.outcome = "pass";
-} catch (error) {
-  results.textContent += "\nFAIL " + error.stack;
-  results.dataset.outcome = "fail";
 }
+results.textContent += `\nSUMMARY ${groups.length} groups, ${passed} passed, ${failed} failed, 0 skipped`;
+results.dataset.outcome = failed ? "fail" : "pass";

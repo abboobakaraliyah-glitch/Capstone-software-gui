@@ -50,7 +50,10 @@ function sampleGeometry(job, spacingMm) {
  */
 export function processImage(image, settings, machineSettings) {
   const geometry = sampleGeometry(getJobGeometry(settings, machineSettings), settings.spacingMm);
-  const maxPasses = clamp(Math.floor(settings.maxPasses), 1, 8);
+  const { maxPasses } = settings;
+  if (!Number.isInteger(maxPasses) || maxPasses < 1 || maxPasses > 8) {
+    throw new Error("Enter a whole number of passes between 1 and 8.");
+  }
   const contrast = settings.contrast / 100;
 
   const scratch = document.createElement("canvas");

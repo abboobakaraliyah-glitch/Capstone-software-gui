@@ -17,7 +17,8 @@
       </div>
       <div class="top-actions">
         <span class="pill" id="connectionStatus">USB · controller disconnected</span>
-        <button id="connectButton" type="button">Connect USB (inspect only)</button>
+        <button id="connectButton" type="button" aria-describedby="usbInspectionStatus" disabled>Connect USB (inspect only)</button>
+        <span id="usbInspectionStatus" class="usb-inspection-status" role="status" hidden></span>
       </div>
     </header>
 
@@ -27,6 +28,7 @@
           <h2>01 · Image &amp; workspace</h2>
           <label for="imageInput">Upload PNG / JPG / WebP</label>
           <input id="imageInput" type="file" accept="image/png,image/jpeg,image/webp">
+          <p id="imageLoadStatus" class="hint warning" role="status" hidden></p>
           <div class="two-columns">
             <div><label for="widthInput">Width (mm)</label><input id="widthInput" type="number" step="any" value="80"></div>
             <div><label for="heightInput">Height (mm)</label><input id="heightInput" type="number" step="any" value="80"></div>
@@ -71,6 +73,7 @@
           <input id="feedInput" type="number" min="10" max="10000" value="800">
           <label for="travelInput">Travel speed (mm/min)</label>
           <input id="travelInput" type="number" min="10" max="10000" value="2000">
+          <p id="speedValidation" class="hint warning" role="status" hidden>Enter engraving and travel speeds between 10 and 10,000 mm/min.</p>
           <p class="hint">Darker pixels receive more passes. Pass count does not guarantee a physical depth.</p>
         </section>
 

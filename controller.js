@@ -90,6 +90,9 @@ export function createUsbController({ pickPort = selectSerialPort } = {}) {
         if (error?.name === "NotFoundError" || error?.name === "AbortError") {
           return failure(operation, "cancelled", "USB port selection was cancelled.");
         }
+        if (error?.name === "SecurityError" || error?.name === "NotAllowedError") {
+          return failure(operation, "permission-denied", "USB inspection was denied or blocked by browser policy. Simulation is available.");
+        }
         return failure(operation, error?.name === "NotSupportedError" ? "unsupported" : "port-selection-failed",
           error?.message || "Unable to select a USB port.");
       } finally {

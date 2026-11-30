@@ -18,6 +18,7 @@ import {
   processImage
 } from "./gcode.js";
 import { createUsbController } from "./controller.js";
+import { serialAvailability } from "./serial.js";
 import { createSimulator, estimateSimulationDuration, measureSimulationPath } from "./simulator.js";
 import { drawWorkspace, drawWorkspaceTelemetry, getJobGeometry, updateEngravingTrail } from "./workspace.js";
 
@@ -38,6 +39,7 @@ const DEFAULT_MATERIALS = [
 // State is kept separate from DOM controls so event handlers stay simple.
 const state = {
   image: null,
+  imageRequest: 0,
   processed: null,
   simulationPath: null,
   workspaceProjection: null,
@@ -183,7 +185,18 @@ function updateFocus() {
 }
 
 function updateGenerateAvailability() {
-  element("generateButton").disabled = !state.processed || state.focusEstimate === null;
+  const speeds = readJobSpeeds();
+  element("speedValidation").hidden = Boolean(speeds);
+  element("generateButton").disabled = !state.processed || state.focusEstimate === null || !speeds;
+}
+
+function readJobSpeeds() {
+  const engraving = element("feedInput");
+  const travel = element("travelInput");
+  const withinRange = (input) =>
+    Number.isFinite(input.valueAsNumber) && !input.validity.rangeUnderflow && !input.validity.rangeOverflow;
+  if (!withinRange(engraving) || !withinRange(travel)) return null;
+  return { feed: engraving.valueAsNumber, travel: travel.valueAsNumber };
 }
 
 function readImageSettings() {
@@ -192,8 +205,8 @@ function readImageSettings() {
     yMm: element("jobYInput").valueAsNumber,
     widthMm: element("widthInput").valueAsNumber,
     heightMm: element("heightInput").valueAsNumber,
-    spacingMm: numberValue("stepInput"),
-    maxPasses: numberValue("passesInput"),
+    spacingMm: element("stepInput").valueAsNumber,
+    maxPasses: element("passesInput").valueAsNumber,
     contrast: numberValue("contrastInput")
   };
 }
@@ -247,7 +260,7 @@ function renderMachineSettings() {
   element("heightInput").max = workspaceYmm;
 }
 
-/** Apply settings only after validation and successful browser storage. */
+/** Apply validated settings and retain them for the session if storage is blocked. */
 function applyMachineSettings(settings, successMessage) {
   const status = element("machineSettingsStatus");
   let validated;
@@ -259,15 +272,16 @@ function applyMachineSettings(settings, successMessage) {
   }
 
   const previous = state.machineSettings;
+  let persisted = true;
   try {
-    state.machineSettings = saveMachineSettings(validated);
+    saveMachineSettings(validated);
   } catch {
-    status.textContent = "Browser storage is unavailable. Machine settings were not saved.";
-    return;
+    persisted = false;
   }
+  state.machineSettings = validated;
 
   renderMachineSettings();
-  status.textContent = successMessage;
+  status.textContent = persisted ? successMessage : "Machine settings applied for this session. Browser storage is unavailable.";
   const workspaceChanged = previous.workspaceXmm !== validated.workspaceXmm || previous.workspaceYmm !== validated.workspaceYmm;
   if ((workspaceChanged || previous.baudRate !== validated.baudRate) &&
       state.simulationStatus && state.simulationStatus.connection !== "disconnected") {
@@ -282,8 +296,14 @@ function applyMachineSettings(settings, successMessage) {
 /** The image is loaded locally: no image is uploaded to a server. */
 async function loadImage(file) {
   if (!file) return;
-  if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
-    alert("Please select a PNG, JPG, or WebP image.");
+  const request = ++state.imageRequest;
+  const feedback = element("imageLoadStatus");
+  feedback.hidden = true;
+  const supported = ["image/png", "image/jpeg", "image/webp"].includes(file.type) ||
+    (!file.type && /\.(png|jpe?g|webp)$/i.test(file.name));
+  if (!supported) {
+    feedback.textContent = "Please select a PNG, JPG, or WebP image.";
+    feedback.hidden = false;
     return;
   }
 
@@ -297,12 +317,15 @@ async function loadImage(file) {
       image.src = objectUrl;
     });
 
+    if (request !== state.imageRequest) return;
     state.image = image;
     element("imageInfo").textContent = `${image.naturalWidth} × ${image.naturalHeight} px`;
     reprocessImage();
     log(`Loaded image: ${file.name}`);
   } catch (error) {
-    alert(error.message);
+    if (request !== state.imageRequest) return;
+    feedback.textContent = error.message;
+    feedback.hidden = false;
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
@@ -336,9 +359,6 @@ function reprocessImage() {
     }
   } catch (error) {
     errorMessage = error.message;
-    if (["running", "paused"].includes(state.simulationStatus?.machineState)) {
-      runSimulationOperation("stopJob");
-    }
   }
 
   showJobValidation(errorMessage);
@@ -411,14 +431,14 @@ function buildGcode() {
     alert(state.image ? element("imageStats").textContent : "Upload an image before generating G-code.");
     return;
   }
-  if (state.focusEstimate === null) return;
+  const speeds = readJobSpeeds();
+  if (state.focusEstimate === null || !speeds) return;
 
   invalidateGcode();
   try {
     state.gcode = generatePrototypeGcode(state.processed, {
       powerPercent: element("powerInput").valueAsNumber,
-      feed: numberValue("feedInput"),
-      travel: numberValue("travelInput"),
+      ...speeds,
       targetZ: state.focusEstimate
     });
 
@@ -487,11 +507,9 @@ async function runSimulationOperation(operation, payload = {}) {
 
 function simulationJobSettings() {
   const percent = element("powerInput").valueAsNumber;
-  const feed = element("feedInput").valueAsNumber;
-  const travel = element("travelInput").valueAsNumber;
-  if (!state.processed || ![feed, travel].every((speed) => Number.isFinite(speed) && speed > 0) ||
-      !Number.isFinite(percent) || percent < 0 || percent > 100) return null;
-  return { percent, feed, travel };
+  const speeds = readJobSpeeds();
+  if (!state.processed || !speeds || !Number.isFinite(percent) || percent < 0 || percent > 100) return null;
+  return { percent, ...speeds };
 }
 
 const simulationButtons = {
@@ -710,8 +728,22 @@ async function startSimulation() {
 
 /** Select a port only; do not open it or transmit any commands. */
 async function chooseUsbPort() {
-  const result = await controller.inspectPort();
-  log(result.ok ? "Serial port selected for inspection. No controller connection was opened." : result.message);
+  const button = element("connectButton");
+  button.disabled = true;
+  try {
+    const result = await controller.inspectPort();
+    const message = result.ok ? "Serial port selected for inspection. The controller is disconnected." : result.message;
+    showUsbInspectionStatus(message);
+    log(message);
+  } finally {
+    button.disabled = !serialAvailability().available;
+  }
+}
+
+function showUsbInspectionStatus(message) {
+  const status = element("usbInspectionStatus");
+  status.textContent = message;
+  status.hidden = !message;
 }
 
 controller.subscribeStatus(({ connection }) => {
@@ -753,6 +785,7 @@ function wireEvents() {
   ["feedInput", "travelInput"].forEach((id) => {
     element(id).addEventListener("input", () => {
       invalidateGcode();
+      updateGenerateAvailability();
       updateSimulationControls();
       renderSimulationTiming();
     });
@@ -806,6 +839,9 @@ function wireEvents() {
 }
 
 wireEvents();
+const usbAvailability = serialAvailability();
+element("connectButton").disabled = !usbAvailability.available;
+showUsbInspectionStatus(usbAvailability.message);
 simulator.subscribeStatus(renderSimulation);
 simulator.execute({ operation: "getStatus" }).then(({ data }) => renderSimulation(data));
 renderMachineSettings();
