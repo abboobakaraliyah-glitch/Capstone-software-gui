@@ -48,8 +48,17 @@
           <h2>02 · Grayscale layers</h2>
           <label for="passesInput">Maximum engraving passes</label>
           <input id="passesInput" type="number" min="1" max="8" step="1" value="3">
-          <label for="contrastInput">Contrast</label>
-          <input id="contrastInput" type="range" min="50" max="200" value="100">
+          <label for="contrastInput">Contrast <span id="contrastValue" aria-hidden="true">100%</span></label>
+          <div class="contrast-slider">
+            <input id="contrastInput" type="range" min="50" max="200" value="100" aria-describedby="contrastNeutral">
+            <div class="contrast-scale">
+              <span>50%</span>
+              <span id="contrastNeutral">100%<small>Neutral</small></span>
+              <span>150%</span>
+              <span>200%</span>
+            </div>
+          </div>
+          <button id="resetContrastButton" type="button">Reset contrast</button>
           <label for="powerInput">Laser power (prototype S value: 0–1000)</label>
           <input id="powerInput" type="number" min="0" max="1000" value="500">
           <label for="feedInput">Engraving speed (mm/min)</label>

@@ -176,6 +176,14 @@ function readImageSettings() {
   };
 }
 
+function updateContrast() {
+  const slider = element("contrastInput");
+  const percentage = `${numberValue("contrastInput")}%`;
+  element("contrastValue").textContent = percentage;
+  slider.setAttribute("aria-valuetext", percentage);
+  reprocessImage();
+}
+
 function setJobPosition(xMm, yMm) {
   element("jobXInput").value = xMm;
   element("jobYInput").value = yMm;
@@ -445,8 +453,14 @@ function wireEvents() {
     loadImage(event.target.files[0]);
   });
 
-  ["widthInput", "heightInput", "jobXInput", "jobYInput", "stepInput", "passesInput", "contrastInput"].forEach((id) => {
+  ["widthInput", "heightInput", "jobXInput", "jobYInput", "stepInput", "passesInput"].forEach((id) => {
     element(id).addEventListener("input", reprocessImage);
+  });
+  const contrastSlider = element("contrastInput");
+  contrastSlider.addEventListener("input", updateContrast);
+  element("resetContrastButton").addEventListener("click", () => {
+    contrastSlider.value = contrastSlider.defaultValue;
+    updateContrast();
   });
   element("centerJobButton").addEventListener("click", centerJob);
   element("resetJobPositionButton").addEventListener("click", () => setJobPosition(0, 0));
@@ -479,6 +493,6 @@ function wireEvents() {
 wireEvents();
 renderMachineSettings();
 renderMaterials();
-reprocessImage();
+updateContrast();
 new ResizeObserver(renderWorkspace).observe(element("previewCanvas"));
 log("Application initialized. Controller commands are disabled.");
