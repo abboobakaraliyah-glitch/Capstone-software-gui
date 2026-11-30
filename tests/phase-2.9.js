@@ -60,7 +60,11 @@ function fixture(job = raster) {
     for (const axis of ["Y", "X", "Z"]) {
       assert((await status()).homingAxis === axis, "Homing order");
       clock.step();
+      const triggered = await status();
+      assert(triggered.limitSwitches[axis.toLowerCase()] === "homing" && !triggered.faults.length,
+        "Expected " + axis + " homing switch activation is separate from faults");
     }
+    clock.step();
     equal((await status()).positionMm, { x: 0, y: 0, z: 0 }, "Home coordinates");
   };
   const start = async () => {
@@ -133,9 +137,9 @@ async function testOperations() {
   await fail("recoverEmergencyStop");
   await ok("connect", { baudRate });
   assert((await status()).emergencyStopActive, "Latch survives disconnect/reconnect");
-  simulator.setInterlockClosed(false);
+  await simulator.setInterlockClosed(false);
   await fail("recoverEmergencyStop", {}, "interlock-open");
-  simulator.setInterlockClosed(true);
+  await simulator.setInterlockClosed(true);
   await ok("recoverEmergencyStop");
   await fail("startJob");
   await fail("jog", jog("x", 1, 1));
@@ -319,6 +323,113 @@ function testWorkspaceProjection() {
   }
 }
 
+async function testSafetyFaults() {
+  const initial = fixture();
+  const disconnected = await initial.status();
+  equal(disconnected.limitSwitches, { x: null, y: null, z: null }, "Disconnected limit feedback unknown");
+  equal([disconnected.interlockClosed, disconnected.emergencyStopActive, disconnected.homed, disconnected.laserEnabled],
+    [null, null, null, null], "Initial feedback unknown");
+  assert(!disconnected.operationPermitted && !disconnected.faultHistory.length, "Disconnected operation is inhibited");
+  await initial.ok("connect", { baudRate });
+  await initial.ok("setSimulationFault", { code: "interlock-open", active: true });
+  assert((await initial.status()).machineState === "faulted", "Door opening during idle faults");
+  await initial.fail("startJob");
+  await initial.fail("home");
+  await initial.ok("setSimulationFault", { code: "limit-x", active: true });
+  await initial.ok("setSimulationFault", { code: "interlock-open", active: false });
+  await initial.fail("recoverFaults");
+  assert((await initial.status()).faults.length === 2, "Clearing one input keeps both fault latches");
+  await initial.ok("setSimulationFault", { code: "limit-x", active: false });
+  assert((await initial.status()).machineState === "faulted", "Removing all inputs still requires recovery");
+  await initial.ok("recoverFaults");
+  await initial.fail("startJob");
+  await initial.fail("jog", { axis: "x", direction: 1, distanceMm: 1 });
+  await initial.home();
+  await initial.fail("jog", { axis: "x", direction: -1, distanceMm: 1 }, "out-of-bounds");
+  const recovered = await initial.status();
+  assert(recovered.workspaceBoundaries.x && recovered.limitSwitches.x === "clear" && !recovered.faults.length,
+    "Normal boundaries and rejected jogs leave limits clear");
+  assert(recovered.faultHistory.some((event) => event.type === "recovery-denied") &&
+    recovered.faultHistory.some((event) => event.fault?.status === "resolved") &&
+    recovered.faultHistory[0].type === "homed", "Recovery audit records denial, resolution and homing");
+  for (let index = 0; index < 65; index += 1) {
+    await initial.ok("setSimulationFault", { code: "controller-error", active: index % 2 === 0 });
+  }
+  equal((await initial.status()).faultHistory.length, 60, "Fault history is bounded");
+  equal((await initial.status()).faults.length, 1, "History trimming preserves active latches");
+
+  const reconnecting = fixture();
+  await reconnecting.ok("connect", { baudRate });
+  await reconnecting.home();
+  await reconnecting.start();
+  await reconnecting.ok("setSimulationFault", { code: "communication-loss", active: true });
+  await reconnecting.ok("disconnect");
+  await reconnecting.ok("connect", { baudRate });
+  const reconnected = await reconnecting.status();
+  assert(reconnected.connection === "connected" && !reconnected.faults[0].conditionPresent &&
+    reconnected.availableOperations.recoverFaults && !reconnected.availableOperations.resumeJob,
+    "A deliberate reconnect restores the link and retains the recovery latch");
+
+  for (const multiplier of PLAYBACK_MULTIPLIERS) {
+    for (const code of ["interlock-open", "limit-x", "limit-y", "limit-z", "controller-error", "emergency-stop", "communication-loss"]) {
+      const { simulator, clock, ok, fail, status, home, start } = fixture();
+      let segments = 0;
+      simulator.subscribeStatus(({ engravedSegments }) => { segments += engravedSegments.length; });
+      await ok("connect", { baudRate });
+      await ok("setPlaybackSpeed", { multiplier });
+      await home();
+      await start();
+      for (let step = 0; step < 80; step += 1) {
+        if ((await status()).laserEnabled && segments) break;
+        clock.step(1 / multiplier);
+      }
+      const before = await status();
+      assert(before.laserEnabled && segments, "Fault is injected during actual laser-on engraving");
+      const staleTick = clock.pending();
+      const count = segments;
+      const inject = (active) => ok("setSimulationFault", { code, active });
+      if (code === "emergency-stop") await ok("emergencyStop");
+      else await inject(true);
+      const stopped = await status();
+      assert(!clock.pending() && !stopped.operationPermitted, "Fault cancels execution and inhibits motion");
+      equal(stopped.jobProgressPercent, before.jobProgressPercent, "Progress freezes");
+      equal(stopped.jobTiming.elapsedSimulationMs, before.jobTiming.elapsedSimulationMs, "Elapsed simulation time freezes");
+      equal([stopped.jobTiming.remainingMs, stopped.jobTiming.remainingSimulationMs], [null, null], "ETA is unavailable");
+      const fault = stopped.faults.find((item) => item.code === code);
+      assert(fault?.category && fault.message && fault.severity && fault.recovery &&
+        Number.isFinite(Date.parse(fault.timestamp)) && fault.status === "active", "Structured active fault");
+      if (code === "communication-loss") {
+        equal(stopped.connection, "lost", "Communication loss is distinct from intentional disconnect");
+        equal(stopped.positionMm, { x: null, y: null, z: null }, "Lost link hides XYZ");
+        equal(stopped.laserEnabled, null, "Lost link marks reported laser state unknown");
+      } else {
+        equal(stopped.positionMm, before.positionMm, "Fault freezes known XYZ");
+        equal(stopped.laserEnabled, false, "Fault disables the virtual laser");
+      }
+      if (code.startsWith("limit-")) equal(stopped.limitSwitches[code.at(-1)], "unexpected", "Affected switch is reported");
+      staleTick.callback();
+      equal(await status(), stopped, "Cancelled callback cannot update faulted status");
+      equal(segments, count, "Trail cannot grow after the fault");
+      await fail("resumeJob");
+      await fail("home");
+      await fail("startJob");
+      await fail("jog", { axis: "x", direction: 1, distanceMm: 1 });
+      if (code !== "emergency-stop") {
+        await inject(true);
+        equal((await status()).faultHistory, stopped.faultHistory, "Repeated fault input does not duplicate history");
+        await fail("recoverFaults", {}, code === "interlock-open" ? "interlock-open" : "invalid-state");
+        await inject(false);
+      }
+      const latched = await status();
+      equal(latched.laserEnabled, false, "Laser is off with feedback available");
+      assert(!latched.availableOperations.resumeJob, "Clearing or restoring a condition never resumes");
+      await ok("recoverFaults");
+      await fail("startJob");
+      await home();
+    }
+  }
+}
+
 async function testPreviousFeatures() {
   const canvas = document.createElement("canvas");
   canvas.width = 5;
@@ -355,7 +466,8 @@ async function testPreviousFeatures() {
   assert((await usb.inspectPort()).ok, "Inspect-only picker succeeds");
   for (const [operation, payload] of [
     ["connect", { baudRate }], ["jog", { axis: "x", direction: 1, distanceMm: 1 }],
-    ["setPlaybackSpeed", { multiplier: 100 }], ["emergencyStop", {}], ["recoverEmergencyStop", {}]
+    ["setPlaybackSpeed", { multiplier: 100 }], ["emergencyStop", {}], ["recoverEmergencyStop", {}],
+    ["setSimulationFault", { code: "limit-x", active: true }], ["recoverFaults", {}]
   ]) assert((await usb.execute({ operation, payload })).code === "unsupported", "USB rejects " + operation);
   const usbStatus = (await usb.execute({ operation: "getStatus" })).data;
   assert(usbStatus.connection === "port-selected" && usbStatus.machineState === null &&
@@ -433,6 +545,8 @@ async function testButtons() {
     input.dispatchEvent(new Event("change"));
   };
   await waitFor(() => field("activityLog")?.textContent.includes("Application initialized"), "Application loaded");
+  equal(field("safetyLaser").textContent, "Unknown", "Safety panel shows unknown laser feedback at launch");
+  equal(field("safetyLimitX").textContent, "Unknown", "Safety panel shows unknown limit feedback at launch");
   assert(!marker(), "Disconnected marker is hidden");
   check("connect", "playback");
   click("connect");
@@ -544,6 +658,38 @@ async function testButtons() {
   click("recover");
   check("disconnect", "home", "emergency", "playback");
   assert(field("activityLog").textContent.includes("Simulator recovered"), "Recovery feedback");
+  const faultControl = (code) => frame.contentDocument.querySelector(`[data-sim-fault="${code}"]`);
+  const faultHistory = () => field("safetyHistory").childElementCount;
+  field("safetyHeading").parentElement.querySelector("details").open = true;
+  for (const code of ["limit-x", "limit-y", "limit-z", "controller-error", "interlock-open"]) faultControl(code).click();
+  equal(field("safetyFaults").querySelectorAll(".safety-fault").length, 5, "GUI displays simultaneous faults");
+  assert(field(controls.recover).disabled, "GUI inhibits recovery with active conditions");
+  equal(field("safetyDoor").textContent, "Open · fault", "Door fault indicator");
+  for (const code of ["limit-x", "limit-y", "limit-z", "controller-error", "interlock-open"]) faultControl(code).click();
+  assert(!field(controls.recover).disabled && field(controls.start).disabled, "Cleared inputs enable recovery only");
+  click("recover");
+  click("home");
+  await waitFor(() => mode("ready"), "Homing after recovery");
+  click("start");
+  await waitFor(() => mode("running") && trail(), "Fresh job generates a visible trail");
+  const progress = field("progressBar").style.width;
+  const elapsed = field("simulationElapsed").textContent;
+  faultControl("communication-loss").click();
+  assert(!marker(), "Communication loss hides the crosshair");
+  equal(field("safetyConnection").textContent, "Communication lost", "Communication fault indicator");
+  equal(field("safetyLaser").textContent, "Unknown", "Lost communication marks laser feedback unknown");
+  equal(field("simulationRemaining").textContent, "—", "Communication loss removes ETA");
+  const interruptedOverlay = overlay().toDataURL();
+  const count = faultHistory();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  equal(overlay().toDataURL(), interruptedOverlay, "Fault freezes the completed trail");
+  equal(field("progressBar").style.width, progress, "Fault freezes displayed progress");
+  equal(field("simulationElapsed").textContent, elapsed, "Fault freezes displayed time");
+  equal(faultHistory(), count, "Fault history does not duplicate during idle updates");
+  faultControl("communication-loss").click();
+  equal(field("safetyLaser").textContent, "Off", "Restored feedback confirms virtual laser off");
+  assert(field(controls.resume).disabled && field(controls.start).disabled, "Restoring the link does not resume or start");
+  click("recover");
   click("disconnect");
   check("connect", "playback");
   assert(field("connectionStatus").textContent.includes("controller disconnected"), "USB status unaffected");
@@ -555,6 +701,7 @@ try {
     ["Playback duration, path, G-code and high-speed cancellation", testPlayback],
     ["Live interpolation, laser activity, engraving trail and ETA", testLiveTelemetry],
     ["Marker projection on a non-square workspace boundary", testWorkspaceProjection],
+    ["Safety latches, telemetry, recovery and cancellation at all playback speeds", testSafetyFaults],
     ["Image processing, workspace, focus and USB regression checks", testPreviousFeatures],
     ["Machine operation controls in the actual application", testButtons]
   ]) {

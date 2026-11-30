@@ -142,7 +142,6 @@
             <dt id="simulationRemainingPlaybackLabel">Estimated remaining simulation at 1×</dt><dd id="simulationRemainingPlayback">—</dd>
           </dl>
           <p id="simulationTimingNote" class="hint" hidden></p>
-          <p id="simulationFault" class="hint warning" role="status" hidden></p>
           <div class="two-columns">
             <button id="simulationConnectButton" type="button">Connect simulator</button>
             <button id="simulationDisconnectButton" type="button" disabled>Disconnect simulator</button>
@@ -178,6 +177,36 @@
             </div>
             <p class="hint">Positive directions are X right, Y toward the front and Z up.</p>
           </fieldset>
+        </section>
+        <section class="panel safety-panel" aria-labelledby="safetyHeading">
+          <h2 id="safetyHeading">Machine safety · Simulation only</h2>
+          <dl class="safety-status">
+            <dt>Controller</dt><dd id="safetyConnection">Disconnected</dd>
+            <dt>Enclosure door</dt><dd id="safetyDoor">Unknown</dd>
+            <dt>Virtual emergency stop</dt><dd id="safetyEmergency">Unknown</dd>
+            <dt>X limit switch</dt><dd id="safetyLimitX">Unknown</dd>
+            <dt>Y limit switch</dt><dd id="safetyLimitY">Unknown</dd>
+            <dt>Z limit switch</dt><dd id="safetyLimitZ">Unknown</dd>
+            <dt>Homing</dt><dd id="safetyHoming">Unknown</dd>
+            <dt>Virtual laser</dt><dd id="safetyLaser">Unknown</dd>
+            <dt>Machine operation</dt><dd id="safetyOperation">Inhibited</dd>
+          </dl>
+          <div id="safetyFaults" role="status"></div>
+          <details class="safety-details">
+            <summary>Simulation fault testing</summary>
+            <div class="two-columns">
+              <button type="button" data-sim-fault="interlock-open" disabled>Open virtual door</button>
+              <button type="button" data-sim-fault="communication-loss" disabled>Simulate communication loss</button>
+              <button type="button" data-sim-fault="limit-x" disabled>Trigger X limit</button>
+              <button type="button" data-sim-fault="limit-y" disabled>Trigger Y limit</button>
+              <button type="button" data-sim-fault="limit-z" disabled>Trigger Z limit</button>
+              <button type="button" data-sim-fault="controller-error" disabled>Inject controller error</button>
+            </div>
+          </details>
+          <details class="safety-details">
+            <summary>Simulated fault history</summary>
+            <ol id="safetyHistory" class="safety-history"></ol>
+          </details>
         </section>
       </section>
 

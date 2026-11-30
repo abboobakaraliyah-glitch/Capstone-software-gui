@@ -8,6 +8,9 @@ import { isValidBaudRate } from "./config.js";
 const positive = (value) => Number.isFinite(value) && value > 0;
 export const JOG_DISTANCES_MM = Object.freeze([0.1, 1, 5, 10]);
 export const PLAYBACK_MULTIPLIERS = Object.freeze([1, 5, 10, 50, 100]);
+export const SIMULATION_FAULT_INPUTS = Object.freeze([
+  "interlock-open", "limit-x", "limit-y", "limit-z", "controller-error", "communication-loss"
+]);
 
 const operationPayloads = {
   connect: { baudRate: isValidBaudRate },
@@ -31,6 +34,11 @@ const operationPayloads = {
   stopJob: {},
   emergencyStop: {},
   recoverEmergencyStop: {},
+  recoverFaults: {},
+  setSimulationFault: {
+    code: (value) => SIMULATION_FAULT_INPUTS.includes(value),
+    active: (value) => typeof value === "boolean"
+  },
   getStatus: {}
 };
 

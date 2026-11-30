@@ -270,7 +270,7 @@ function applyMachineSettings(settings, successMessage) {
   status.textContent = successMessage;
   const workspaceChanged = previous.workspaceXmm !== validated.workspaceXmm || previous.workspaceYmm !== validated.workspaceYmm;
   if ((workspaceChanged || previous.baudRate !== validated.baudRate) &&
-      state.simulationStatus?.connection === "connected") {
+      state.simulationStatus && state.simulationStatus.connection !== "disconnected") {
     runSimulationOperation("disconnect");
     log("Simulator disconnected after machine settings changed. Reconnect and home to use the new settings.");
   }
@@ -502,7 +502,17 @@ const simulationButtons = {
   simulationResumeButton: "resumeJob",
   stopButton: "stopJob",
   simulationEmergencyButton: "emergencyStop",
-  simulationRecoveryButton: "recoverEmergencyStop"
+  simulationRecoveryButton: "recoverFaults"
+};
+
+const faultButtons = [...document.querySelectorAll("[data-sim-fault]")];
+const faultButtonLabels = {
+  "interlock-open": ["Open virtual door", "Close virtual door"],
+  "communication-loss": ["Simulate communication loss", "Restore communication"],
+  "limit-x": ["Trigger X limit", "Clear X limit"],
+  "limit-y": ["Trigger Y limit", "Clear Y limit"],
+  "limit-z": ["Trigger Z limit", "Clear Z limit"],
+  "controller-error": ["Inject controller error", "Clear controller error"]
 };
 
 function updateSimulationControls() {
@@ -543,7 +553,7 @@ function renderSimulationTiming() {
   const duration = active ? timing?.durationMs : estimate?.durationMs;
   element("simulationEstimateLabel").textContent = active ? "Estimated job duration at 1×" : "Estimated next job duration at 1×";
   element("simulationPlaybackLabel").textContent = `Estimated playback duration at ${multiplier}×`;
-  element("simulationRemainingPlaybackLabel").textContent = timing && !active
+  element("simulationRemainingPlaybackLabel").textContent = status?.machineState === "completed"
     ? "Estimated remaining simulation (finished)"
     : `Estimated remaining simulation at ${multiplier}×`;
   element("simulationDuration").textContent = formatSimulationTime(duration);
@@ -556,6 +566,77 @@ function renderSimulationTiming() {
   note.textContent = note.hidden ? "" : "Initial XY is unknown. This estimate excludes initial travel.";
 }
 
+function renderSafety(status, previous) {
+  const set = (id, text, tone = "unknown") => {
+    const output = element(id);
+    if (output.textContent !== text) output.textContent = text;
+    if (output.dataset.tone !== tone) output.dataset.tone = tone;
+  };
+  const connected = status.connection === "connected";
+  const lost = status.connection === "lost";
+  const estop = status.faults.some(({ code }) => code === "emergency-stop");
+  set("safetyConnection", connected ? "Connected" : lost ? "Communication lost" : "Disconnected",
+    connected ? "normal" : lost ? "fault" : "unknown");
+  set("safetyDoor", connected ? status.interlockClosed ? "Closed" : "Open · fault" : "Unknown",
+    connected ? status.interlockClosed ? "normal" : "fault" : "unknown");
+  set("safetyEmergency", estop ? "Latched · fault" : connected ? "Released" : "Unknown",
+    estop ? "fault" : connected ? "normal" : "unknown");
+  for (const axis of ["X", "Y", "Z"]) {
+    const key = axis.toLowerCase();
+    const value = status.limitSwitches[key];
+    const [label, tone] = {
+      clear: [status.workspaceBoundaries[key] ? "Clear · workspace boundary" : "Clear", "normal"],
+      homing: ["Expected homing activation", "warning"],
+      unexpected: ["Unexpected activation · fault", "fault"]
+    }[value] ?? ["Unknown", "unknown"];
+    set(`safetyLimit${axis}`, label, tone);
+  }
+  set("safetyHoming", connected ? status.homed ? "Homed" : status.homingAxis ? "Homing" : "Homing required" : "Unknown",
+    connected ? status.homed ? "normal" : "warning" : "unknown");
+  set("safetyLaser", status.laserEnabled === null ? "Unknown" : status.laserEnabled ? "On · engraving" : "Off",
+    status.laserEnabled === null ? "unknown" : status.laserEnabled ? "warning" : "normal");
+  if (status.operationPermitted) set("safetyOperation", "Permitted", "normal");
+  else if (status.faults.length) set("safetyOperation", "Inhibited · fault latch", "fault");
+  else if (connected) set("safetyOperation", "Inhibited · home first", "warning");
+  else set("safetyOperation", "Inhibited · disconnected");
+
+  if (previous?.faultHistory === status.faultHistory && previous.connection === status.connection) return;
+  for (const button of faultButtons) {
+    const code = button.dataset.simFault;
+    const input = status.faultTesting[code];
+    button.disabled = !input.canChange;
+    button.textContent = faultButtonLabels[code][Number(input.active === true)];
+  }
+  const faults = element("safetyFaults");
+  faults.replaceChildren();
+  if (!status.faults.length) {
+    faults.textContent = connected ? "No active faults." : "Controller fault feedback unavailable.";
+  } else {
+    for (const fault of status.faults) {
+      const item = document.createElement("p");
+      item.className = "safety-fault";
+      const instruction = fault.conditionPresent ? fault.recovery : "Condition cleared. Recovery required.";
+      item.textContent = `${fault.message} ${instruction}`;
+      faults.append(item);
+    }
+    const help = document.createElement("p");
+    help.className = "hint";
+    help.textContent = "Clear the listed conditions, select Recover simulator, then home before starting a new job.";
+    faults.append(help);
+  }
+  if (previous?.faultHistory !== status.faultHistory) {
+    const lastId = previous?.faultHistory[0]?.id ?? 0;
+    for (const entry of [...status.faultHistory].reverse()) {
+      if (entry.id > lastId && entry.type !== "resolved") log(entry.message);
+    }
+    element("safetyHistory").replaceChildren(...status.faultHistory.map((entry) => {
+      const item = document.createElement("li");
+      item.textContent = `${new Date(entry.timestamp).toLocaleTimeString()} · ${entry.message}`;
+      return item;
+    }));
+  }
+}
+
 function renderSimulation(status) {
   const previousStatus = state.simulationStatus;
   const previous = previousStatus?.machineState;
@@ -566,7 +647,7 @@ function renderSimulation(status) {
   element("progressBar").style.width = `${status.jobProgressPercent}%`;
   const { x, y, z } = status.positionMm;
   const mm = (value) => Number.isFinite(value) ? `${value.toFixed(2)} mm` : "unavailable";
-  const output = status.laserEnabled ? "on" : "off";
+  const output = status.laserEnabled === null ? "status unknown" : status.laserEnabled ? "on" : "off";
   element("simulationPosition").textContent =
     `Virtual position · X ${mm(x)} · Y ${mm(y)} · Z ${mm(z)}`;
   const laser = element("simulationLaser");
@@ -579,30 +660,22 @@ function renderSimulation(status) {
   updateEngravingTrail(engravingTrail, status.trailJob, status.engravedSegments);
   renderWorkspaceOverlay();
   renderSimulationTiming();
-  const fault = element("simulationFault");
-  fault.textContent = status.emergencyStopActive
-    ? "Virtual emergency stop latched. Connect if needed, then choose Recover simulator and home again."
-    : status.faults[0]?.message ?? "";
-  fault.hidden = !fault.textContent;
-  if (previous !== status.machineState || previousStatus?.playbackMultiplier !== status.playbackMultiplier) {
+  renderSafety(status, previousStatus);
+  if (previous !== status.machineState || previousStatus?.playbackMultiplier !== status.playbackMultiplier ||
+      previousStatus?.faultHistory !== status.faultHistory || previousStatus?.connection !== status.connection) {
     updateSimulationControls();
   }
   if (previous && previous !== status.machineState) {
     const messages = {
       disconnected: "Simulator disconnected.",
-      idle: previous === "emergency-stopped"
-        ? "Simulator recovered. Home before starting or jogging."
-        : "Simulator connected. Home before starting or jogging.",
+      idle: previous === "disconnected" ? "Simulator connected. Home before starting or jogging." : "",
       homing: "Simulator homing started.",
-      ready: previous === "homing" ? "Simulator homing complete." : "",
+      ready: previous === "homing" && !status.faultHistory.some((entry) =>
+        entry.id > (previousStatus?.faultHistory[0]?.id ?? 0) && entry.type === "homed") ? "Simulator homing complete." : "",
       running: previous === "paused" ? "Simulated job resumed." : "Simulated job started.",
       paused: "Simulated job paused.",
       stopped: "Simulated job stopped.",
-      completed: previous === "ready" ? "Simulation complete with no engraving motion." : "Simulated job complete.",
-      "emergency-stopped": previous === "disconnected"
-        ? "Simulator connected with virtual emergency stop still latched."
-        : "Virtual emergency stop latched. Pending simulation work cancelled.",
-      faulted: status.faults[0]?.message
+      completed: previous === "ready" ? "Simulation complete with no engraving motion." : "Simulated job complete."
     };
     if (messages[status.machineState]) log(messages[status.machineState]);
   }
@@ -700,6 +773,13 @@ function wireEvents() {
   for (const [id, operation] of Object.entries(simulationButtons)) {
     element(id).addEventListener("click", () => runSimulationOperation(operation,
       operation === "connect" ? { baudRate: state.machineSettings.baudRate } : {}));
+  }
+  for (const button of faultButtons) {
+    button.addEventListener("click", () => {
+      const code = button.dataset.simFault;
+      const input = state.simulationStatus?.faultTesting[code];
+      if (input?.canChange) runSimulationOperation("setSimulationFault", { code, active: !input.active });
+    });
   }
   element("simulationPlaybackSpeed").addEventListener("change", async () => {
     await runSimulationOperation("setPlaybackSpeed", { multiplier: numberValue("simulationPlaybackSpeed") });

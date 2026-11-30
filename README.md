@@ -57,6 +57,7 @@ correctly if you open the HTML directly as a `file://` URL, so use a local serve
 - Read-only prototype G-code preview with line count, copy and download
 - Browser-only machine operations with homing, XYZ jogging, job playback and explicit emergency-stop recovery
 - Live virtual XYZ, laser state, workspace crosshair, optional engraving trail and simulation timing
+- Simulated safety status, fault testing, latched recovery and bounded event history
 - Web Serial **port selection only**, with no serial connection or transmission
 
 ## Grayscale and engraving passes
@@ -140,6 +141,8 @@ operations return `unsupported` after payload validation.
 | `setEngravingSpeed`, `setTravelSpeed` | `{ mmPerMinute }` finite and positive |
 | `prepareJob` | `{ jobId }` non-empty reference to an application job |
 | `startJob`, `pauseJob`, `resumeJob`, `stopJob`, `emergencyStop`, `recoverEmergencyStop` | Empty or omitted |
+| `recoverFaults` | Empty or omitted |
+| `setSimulationFault` | `{ code, active }` with a simulator-only input code and a boolean |
 
 Status snapshots include connection, operating and homing states, XYZ in
 millimetres, progress and requested power percentages, laser enable, faults,
@@ -177,14 +180,6 @@ job is running or paused. Disconnect cancels pending work and clears homing.
 The simulator publishes operation availability and validates commands at
 execution time. The activity log records transitions, jogs and errors.
 
-**Virtual emergency stop** cancels pending work, switches off the virtual
-laser and clears homing. Its latch survives disconnect and reconnect within
-the current page session. Connect if needed, choose **Recover simulator**,
-then home again. Recovery discards the interrupted job. With the virtual
-interlock open, recovery is blocked until it closes. The simulated interlock
-is a test input. Physical emergency stop and interlock protection require
-independent hardware.
-
 Simulation and prototype export traverse the same pass cells and sample
 centres. The simulator lazily processes timed travel and engraving segments in
 bounded batches. Progress counts completed pixel-pass operations. The
@@ -220,10 +215,43 @@ multiplier, reaches zero on completion, and is unavailable after a stop or fault
 Actual browser playback can lag the model at high speed. Physical acceleration
 and firmware processing delays are outside the model.
 
+### Simulated safety and recovery
+
+The **Machine safety · Simulation only** panel shows connection, enclosure door,
+virtual emergency stop, independent X/Y/Z limit switches, homing, virtual laser,
+operation permission and active fault latches. Disconnected or lost communication
+shows unknown live feedback. A previously recorded fault latch stays visible.
+Expected switch activations during Y/X/Z homing, normal workspace boundaries and
+software bounds rejections are distinct from unexpected switch faults.
+
+Open **Simulation fault testing** to operate the virtual door, trigger or clear
+each axis limit or a controller error, and lose or restore simulator communication.
+**Virtual emergency stop** remains in the normal machine operation panel.
+Each interrupting fault disables the virtual laser inside the simulator, cancels
+pending motion, and discards the interrupted job. Progress, elapsed time and the
+completed trail freeze, and the active ETA is removed. Loss of communication
+hides the crosshair and marks XYZ and laser feedback unknown while retaining
+the completed trail.
+
+1. Reconnect or restore communication if needed.
+2. Close the virtual door and clear any triggered limit or controller error.
+3. Choose **Recover simulator**. This acknowledges the cleared faults and
+   releases the virtual emergency-stop latch if present. Latches survive
+   disconnect and reconnect within the page session.
+4. Choose **Home simulator** before jogging or starting a new job. Resume
+   applies only to an ordinary pause.
+
+The simulator validates restrictions even for commands issued outside the UI.
+Fault records contain an internal code, category, description, severity,
+timestamp, state and recovery instruction. The most recent 60 safety events
+are available in **Simulated fault history** for the current page session.
+The history includes interruption, input clearance, recovery attempts and
+results, and homing after recovery.
+
 ## Simulation verification
 
 Open `tests/phase-2.9.html` with Live Server to run the controller and application
-tests for Phases 2.9 and 2.10. The page lists passing groups or the first failure. For a manual check
+tests for Phases 2.9 through 2.11. The page lists passing groups or the first failure. For a manual check
 in `index.html`:
 
 1. Connect, home and verify the virtual position is (0,0,0). Try each jog
@@ -240,6 +268,14 @@ in `index.html`:
    engraving. Pause and check that position, trail, progress and timing freeze.
    Resume to completion and confirm that the trail remains visible and the
    remaining times show zero. Repeat with a non-square workspace or at 100×.
+6. During a long job at 100×, open the virtual door and trigger an axis limit.
+   Confirm the laser reports off, the trail and progress freeze, and the ETA
+   disappears. Close the door and verify recovery is still disabled until the
+   axis limit is cleared. Recover, home and start a fresh job.
+7. During another job, simulate communication loss. Confirm the crosshair
+   disappears, live telemetry becomes unknown and fault history records the
+   interruption. Restore communication, verify the latch still blocks motion,
+   then recover and home again.
 
 ## Hardware and firmware integration still required
 
@@ -274,6 +310,11 @@ the PCB/firmware team must define and verify:
 - Raster generation does not implement verified laser timing, overscan,
   acceleration, material thermal limits, soft limits or collision avoidance.
 - Simulation reports virtual position and progress. Physical telemetry remains unavailable.
+- Browser safety indicators are supplementary. The physical emergency stop and
+  enclosure interlock must independently inhibit the laser. Firmware must
+  enforce motion limits, safe shutdown and communication-loss handling, even
+  without the browser. Physical limit switch behaviour, interlock wiring and
+  firmware fault handling require hardware validation.
 - Material profiles are saved only in the current browser and are not synced.
 - Do not run the generated G-code on an energized laser without independent
   engineering review, calibration, laser-disabled testing and proper hardware
