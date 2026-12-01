@@ -6,10 +6,12 @@
  * controller.js owns USB inspection and the controller operation boundary.
  */
 import {
+  AXES,
   DEFAULT_MACHINE_SETTINGS,
+  MICROSTEPPING_FACTORS,
+  MICROSTEPPING_PRESETS,
   loadMachineSettings,
-  saveMachineSettings,
-  validateMachineSettings
+  saveMachineSettings
 } from "./config.js";
 import {
   calculateTargetZ,
@@ -251,27 +253,41 @@ function showJobValidation(message) {
   status.hidden = !message;
 }
 
-function renderMachineSettings() {
-  const { workspaceXmm, workspaceYmm, baudRate } = state.machineSettings;
+function renderMachineSettings(mode) {
+  const { workspaceXmm, workspaceYmm, travelZmm, baudRate, microstepping, homing } = state.machineSettings;
   element("workspaceXInput").value = workspaceXmm;
   element("workspaceYInput").value = workspaceYmm;
+  element("travelZInput").value = travelZmm;
   element("baudRateInput").value = baudRate;
+  element("microsteppingInput").value = microstepping.xy;
+  element("engravingModeInput").value = mode ??
+    (Object.keys(MICROSTEPPING_PRESETS).find((key) => MICROSTEPPING_PRESETS[key] === microstepping.xy) ?? "custom");
+  element("homingOrderInput").value = homing.order.join("");
+  for (const axis of AXES) {
+    const label = axis.toUpperCase();
+    element(`home${label}Input`).value = homing.referenceMm[axis];
+    element(`homeDirection${label}Input`).value = homing.direction[axis] ?? "";
+  }
+  element("homeSpeedInput").value = homing.speedMmPerMinute ?? "";
   element("widthInput").max = workspaceXmm;
   element("heightInput").max = workspaceYmm;
 }
 
 /** Apply validated settings and retain them for the session if storage is blocked. */
-function applyMachineSettings(settings, successMessage) {
+async function applyMachineSettings(settings, successMessage, mode) {
   const status = element("machineSettingsStatus");
-  let validated;
-  try {
-    validated = validateMachineSettings(settings);
-  } catch (error) {
-    status.textContent = error.message;
+  if (state.startingSimulation) {
+    status.textContent = "Wait for the simulation to finish starting before changing settings.";
     return;
   }
-
   const previous = state.machineSettings;
+  const wasHomed = state.simulationStatus?.homed;
+  const result = await simulator.execute({ operation: "setConfiguration", payload: { settings } });
+  if (!result.ok) {
+    status.textContent = result.message;
+    return;
+  }
+  const validated = result.data;
   let persisted = true;
   try {
     saveMachineSettings(validated);
@@ -280,14 +296,12 @@ function applyMachineSettings(settings, successMessage) {
   }
   state.machineSettings = validated;
 
-  renderMachineSettings();
+  renderMachineSettings(mode);
   status.textContent = persisted ? successMessage : "Machine settings applied for this session. Browser storage is unavailable.";
-  const workspaceChanged = previous.workspaceXmm !== validated.workspaceXmm || previous.workspaceYmm !== validated.workspaceYmm;
-  if ((workspaceChanged || previous.baudRate !== validated.baudRate) &&
-      state.simulationStatus && state.simulationStatus.connection !== "disconnected") {
-    runSimulationOperation("disconnect");
-    log("Simulator disconnected after machine settings changed. Reconnect and home to use the new settings.");
+  if (wasHomed && !state.simulationStatus?.homed) {
+    status.textContent += " Home the simulator again before jogging or starting a job.";
   }
+  const workspaceChanged = previous.workspaceXmm !== validated.workspaceXmm || previous.workspaceYmm !== validated.workspaceYmm;
   if (workspaceChanged) {
     reprocessImage();
   }
@@ -536,6 +550,7 @@ const faultButtonLabels = {
 function updateSimulationControls() {
   const status = state.simulationStatus;
   const available = status?.availableOperations;
+  element("machineSettingsControls").disabled = available?.setConfiguration === false || state.startingSimulation;
   for (const [id, operation] of Object.entries(simulationButtons)) {
     element(id).disabled = !available?.[operation] || (operation === "home" && state.startingSimulation);
   }
@@ -753,13 +768,42 @@ controller.subscribeStatus(({ connection }) => {
 });
 
 function wireEvents() {
+  const microstepping = element("microsteppingInput");
+  const engravingMode = element("engravingModeInput");
+  for (const factor of MICROSTEPPING_FACTORS) microstepping.add(new Option(`${factor}×`, factor));
+  engravingMode.addEventListener("change", () => {
+    if (engravingMode.value !== "custom") microstepping.value = MICROSTEPPING_PRESETS[engravingMode.value];
+  });
+  microstepping.addEventListener("change", () => { engravingMode.value = "custom"; });
+  for (const axis of AXES) {
+    const direction = element(`homeDirection${axis.toUpperCase()}Input`);
+    direction.add(new Option("Unspecified", ""));
+    direction.add(new Option("Negative", "-1"));
+    direction.add(new Option("Positive", "1"));
+  }
   element("machineSettingsForm").addEventListener("submit", (event) => {
     event.preventDefault();
+    const referenceMm = {};
+    const direction = {};
+    for (const axis of AXES) {
+      const label = axis.toUpperCase();
+      referenceMm[axis] = element(`home${label}Input`).valueAsNumber;
+      direction[axis] = Number(element(`homeDirection${label}Input`).value) || null;
+    }
+    const speed = element("homeSpeedInput");
     applyMachineSettings({
       workspaceXmm: element("workspaceXInput").valueAsNumber,
       workspaceYmm: element("workspaceYInput").valueAsNumber,
-      baudRate: element("baudRateInput").valueAsNumber
-    }, "Machine settings saved.");
+      travelZmm: element("travelZInput").valueAsNumber,
+      baudRate: element("baudRateInput").valueAsNumber,
+      microstepping: { xy: Number(microstepping.value) },
+      homing: {
+        order: [...element("homingOrderInput").value],
+        referenceMm,
+        direction,
+        speedMmPerMinute: speed.value === "" && !speed.validity.badInput ? null : speed.valueAsNumber
+      }
+    }, "Machine settings saved.", engravingMode.value);
   });
   element("restoreMachineDefaults").addEventListener("click", () => {
     applyMachineSettings(DEFAULT_MACHINE_SETTINGS, "Default machine settings restored.");

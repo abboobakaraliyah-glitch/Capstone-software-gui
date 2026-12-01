@@ -14,6 +14,7 @@ Project folder/
 ├── style.css    # Dark blue / purple responsive styling
 ├── app.js       # UI events, material library, preview and simulation
 ├── config.js    # Machine specifications, defaults, validation and storage
+├── mechanical.js # Internal X/Y microstepping and STEP frequency calculations
 ├── workspace.js # Job bounds and metric workspace rendering
 ├── gcode.js     # Grayscale pass logic, Z calculation and prototype G-code
 ├── controller.js # Async controller interface, local status and USB inspection
@@ -27,6 +28,10 @@ Project folder/
 
 All source files are human-readable and commented. No bundler, Node packages,
 Python packages or minified code are required.
+
+See the [mechanical calibration reference](docs/mechanical-calibration.md) for
+the fixed X/Y belt-drive specifications, microstepping calculations and physical
+calibration requirements.
 
 ## Run in VS Code
 
@@ -177,16 +182,15 @@ compatibility with firmware still requires confirmation.
 ## Browser simulation
 
 Use **Connect simulator** and **Home simulator** in the simulation-only machine
-operation panel. Homing follows Y, X, then Z and establishes virtual position
-(0,0,0). Load a raster that fits the workspace and choose **Start simulated job**.
-The simulator snapshots the workspace on connection and the raster at job
-preparation. Saving changed machine settings disconnects the simulator so the
-next connection can use them.
+operation panel. Homing defaults to Y, X, then Z and establishes virtual
+position (0,0,0). Load a raster that fits the workspace and choose **Start
+simulated job**. The simulator uses its active configuration and snapshots
+the raster and geometry at job preparation.
 
 After homing, select 0.1, 1, 5 or 10 mm and use the ± buttons to jog.
 Positive X moves right, positive Y moves toward the front, and positive
-Z moves up. XY limits come from the connected simulator's workspace and
-virtual Z spans 0–20 mm. A move outside these limits is rejected and leaves
+Z moves up. All axes use the saved zero-based simulation limits and virtual Z
+defaults to 0–20 mm. A move outside these limits is rejected and leaves
 position unchanged. Jogging keeps the virtual laser off. The focus estimate
 has no effect on virtual positioning.
 
@@ -196,6 +200,30 @@ starting again prepares a fresh run. Homing and jogging are disabled while a
 job is running or paused. Disconnect cancels pending work and clears homing.
 The simulator publishes operation availability and validates commands at
 execution time. The activity log records transitions, jogs and errors.
+
+### Phase 2.13 machine settings
+
+**Machine Settings** saves provisional simulation limits of 0–300 mm on X and
+Y and 0–20 mm on Z by default. Its homing order and reference coordinates
+apply to the simulator. Direction and optional speed are stored for future
+firmware integration. X and Y direction are unspecified by default, Z is
+negative, and speed is blank. The simulator retains fixed timing per homing
+stage and the requested baud rate remains a browser-local reference.
+
+Shared XY microstepping defaults to 16×. Fast selects 8×, Balanced 16×, Fine
+64× and Ultra-fine 256×. Custom supports all nine factors from 1× to 256×.
+Presets only adjust the microstepping factor. Simulation, toolpaths and
+duration use millimetres and mm/min. The calibration reference contains the
+theoretical calculations and physical calibration requirements.
+
+Save applies the requested settings to a connected simulator. The form and
+controller block changes during homing, running and paused jobs. Changing XY
+microstepping, travel limits, simulated homing order or home coordinates
+requires rehoming. Changing X or Y travel also revalidates placement and
+invalidates the generated export. The existing browser storage key retains
+legacy X/Y dimensions and baud rate and supplies defaults for new fields.
+Restore defaults resets Machine Settings. Material profiles use their existing
+storage independently.
 
 Simulation and prototype export traverse the same pass cells and sample
 centres. The simulator lazily processes timed travel and engraving segments in
@@ -268,7 +296,7 @@ results, and homing after recovery.
 ## Simulation verification
 
 Open `tests/phase-2.9.html` with Live Server to run the controller and application
-tests for Phases 2.9 through 2.12. The page lists every result and a group count.
+tests for Phases 2.9 through 2.13. The page lists every result and a group count.
 Use a temporary browser profile or a dedicated local port for testing. Settings
 and material persistence checks temporarily write test data and restore the two
 storage keys afterward. For a manual check
@@ -296,6 +324,22 @@ in `index.html`:
    disappears, live telemetry becomes unknown and fault history records the
    interruption. Restore communication, verify the latch still blocks motion,
    then recover and home again.
+
+For Phase 2.13 in `index.html`:
+
+1. Select each engraving mode and try a manual microstepping selection. Save
+   and reload. Verify the saved factor and confirm that feed, travel speed,
+   power, raster spacing, passes and the material profile stay the same.
+2. Save a smaller XYZ range, a different axis order and in-range home
+   coordinates. Home and verify the order and final position. Jog to a limit,
+   try to move past it, and check that an out-of-range job cannot start.
+3. Generate G-code for a valid job and change only microstepping. Verify the
+   export remains available and unchanged. Home again, run the job, pause and
+   verify that Machine Settings stay locked. Stop and restore defaults.
+
+All 16 groups passed in headless Chrome 157.0.8103.79 and Edge 158.0.4370.45 on
+Windows over loopback HTTP. Firefox, Linux and physical hardware remain untested
+for Phase 2.13.
 
 ### Phase 2.12 coverage
 

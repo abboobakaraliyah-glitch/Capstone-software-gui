@@ -108,4 +108,8 @@ Final command list and packet structure; serial parity/stop bits; acknowledgemen
 For each requested change, check syntax and run relevant available tests. Verify local preview in a browser where possible; otherwise provide manual Live Server test steps and state what was not tested. Test boundary values, invalid inputs, material persistence, transparent/white pixels, coordinate orientation, simulation state transitions and unsupported serial environments as relevant. Keep actual hardware tests separate and pending. Report changes and test limitations before the developer commits.
 
 ## Source and status
+See [docs/mechanical-calibration.md](docs/mechanical-calibration.md) for fixed X/Y mechanical specifications and theoretical calculations for future calibration.
+
+Phase 2.13 adds persistent simulation travel limits, shared XY microstepping, provisional presets and configurable homing order and references. The simulator uses continuous millimetre-based motion. Homing direction and optional speed are saved as future hardware references. The GUI and simulator controller block configuration changes during homing and running or paused jobs. Require rehoming when travel limits, microstepping, homing order or home coordinates change. Keep powered hardware integration pending the firmware contract and physical calibration.
+
 Primary hardware reference: updated `Phase 1_ Website development.pdf`, six pages, provided by the project team. The architecture and roadmap above are proposed software design decisions, not finalized firmware specifications. If new team documentation conflicts with this file, flag the conflict and ask for clarification before implementing affected hardware behavior.

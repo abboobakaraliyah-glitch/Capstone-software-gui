@@ -164,17 +164,17 @@ async function testPersistence() {
       assert(field("workspaceXInput").value === "300" && field("workspaceYInput").value === "300" &&
         field("baudRateInput").value === "115200", "Defaults with corrupt storage");
       assert(field("materialSelect").options.length === 2, "Corrupt profiles fall back to examples");
-      const save = () => field("machineSettingsForm").dispatchEvent(new Event("submit", { cancelable: true }));
+      const save = async () => field("machineSettingsForm").dispatchEvent(new Event("submit", { cancelable: true }));
       input("workspaceXInput", 0);
-      save();
+      await save();
       assert(field("machineSettingsStatus").textContent.includes("positive"), "Invalid dimension rejected");
       input("workspaceXInput", 420);
       input("workspaceYInput", 240);
       input("baudRateInput", 1.5);
-      save();
+      await save();
       assert(field("machineSettingsStatus").textContent.includes("whole number"), "Fractional baud rejected");
       input("baudRateInput", 57600);
-      save();
+      await save();
       input("materialName", "Integration material");
       input("thicknessInput", -1);
       let validation = "";
@@ -199,10 +199,11 @@ async function testPersistence() {
       click("deleteMaterialButton");
       assert(JSON.parse(localStorage.getItem(MATERIAL_KEY)).length === 2, "Deletion persists");
       click("restoreMachineDefaults");
+      await Promise.resolve();
       assert(field("workspaceXInput").value === "300" && field("baudRateInput").value === "115200", "Restores defaults");
       frame.contentWindow.Storage.prototype.setItem = () => { throw new DOMException("Blocked", "SecurityError"); };
       input("workspaceXInput", 500);
-      save();
+      await save();
       assert(field("machineSettingsStatus").textContent.includes("this session") && field("widthInput").max === "500",
         "Storage failure leaves valid machine settings usable in memory");
       input("materialName", "Session-only material");
@@ -221,6 +222,7 @@ async function testWorkflow() {
     input("workspaceXInput", 100);
     input("workspaceYInput", 80);
     field("machineSettingsForm").dispatchEvent(new Event("submit", { cancelable: true }));
+    await Promise.resolve();
     input("widthInput", 40);
     input("heightInput", 20);
     input("stepInput", 0.5);
@@ -328,6 +330,7 @@ async function testDemandingJob() {
     input("workspaceXInput", 650);
     input("workspaceYInput", 420);
     field("machineSettingsForm").dispatchEvent(new Event("submit", { cancelable: true }));
+    await Promise.resolve();
     input("widthInput", 600);
     input("heightInput", 400);
     input("passesInput", 8);
@@ -368,11 +371,82 @@ async function testDemandingJob() {
   }));
 }
 
+async function testMechanicalSettingsInterface() {
+  const canvas = sampleCanvas(10, 10, (context) => context.fillRect(0, 0, 10, 10));
+  const png = await encodeImage(canvas, "image/png");
+  await withStorage(async () => {
+    localStorage.setItem(MACHINE_KEY, JSON.stringify({ workspaceXmm: 120, workspaceYmm: 90, baudRate: 57600 }));
+    await withApplication(async ({ field, click, input, upload, reload, ready }) => {
+      const save = async () => field("machineSettingsForm").dispatchEvent(new Event("submit", { cancelable: true }));
+      const mode = field("engravingModeInput");
+      const microsteps = field("microsteppingInput");
+      assert([...microsteps.options].map((option) => option.value).join() === "1,2,4,8,16,32,64,128,256",
+        "All nine microstepping options");
+      assert(mode.value === "balanced" && microsteps.value === "16" && field("travelZInput").value === "20" &&
+        field("workspaceXInput").value === "120" && field("baudRateInput").value === "57600", "Legacy defaults and saved settings");
+      assert(!/belt pitch|pulley|step angle|steps per|step frequency|travel per revolution/i.test(field("motorSettings").textContent),
+        "Engineering values are absent from motor settings");
+      upload(png);
+      await waitFor(() => !field("generateButton").disabled, "Raster ready");
+      click("generateButton");
+      const preview = field("gcodePreview").value;
+      assert(preview.length > 0, "Initial G-code generated");
+      const engravingFields = ["feedInput", "travelInput", "powerInput", "stepInput", "passesInput", "materialSelect"];
+      const engravingSettings = () => engravingFields.map((id) => field(id).value).join();
+      const previous = engravingSettings();
+      for (const [preset, factor] of [["fast", "8"], ["balanced", "16"], ["fine", "64"], ["ultra-fine", "256"]]) {
+        input("engravingModeInput", preset, "change");
+        assert(microsteps.value === factor && engravingSettings() === previous, "Preset only adjusts microstepping");
+      }
+      await save();
+      assert(field("gcodePreview").value === preview, "Microstepping preserves cached G-code");
+      click("generateButton");
+      assert(field("gcodePreview").value === preview, "Regenerating uses the same G-code geometry");
+      input("microsteppingInput", 128, "change");
+      assert(mode.value === "custom", "Manual microstepping selects Custom");
+      input("travelZInput", 6);
+      input("homeZInput", 7);
+      await save();
+      assert(field("machineSettingsStatus").textContent.includes("within the Z"), "Out-of-range homing reference rejected");
+      input("homeZInput", 2);
+      input("homingOrderInput", "ZYX");
+      input("homeDirectionXInput", 1);
+      input("homeSpeedInput", 123);
+      await save();
+      const saved = JSON.parse(localStorage.getItem(MACHINE_KEY));
+      assert(saved.travelZmm === 6 && saved.homing.referenceMm.z === 2 && saved.homing.direction.x === 1 &&
+        saved.homing.speedMmPerMinute === 123 && saved.microstepping.xy === 128, "Mechanical settings persist");
+      await reload();
+      await waitFor(ready, "Reloaded application");
+      assert(field("travelZInput").value === "6" && field("homingOrderInput").value === "ZYX" &&
+        field("homeZInput").value === "2" && field("microsteppingInput").value === "128", "Mechanical settings restored");
+      click("simulationConnectButton");
+      click("simulationHomeButton");
+      assert(field("machineSettingsControls").disabled, "Settings locked during homing");
+      await waitFor(() => !field("machineSettingsControls").disabled, "Homing completes");
+      upload(png);
+      await waitFor(() => !field("simulateButton").disabled, "Simulation ready");
+      click("simulateButton");
+      await waitFor(() => !field("simulationPauseButton").disabled, "Simulation running");
+      assert(field("machineSettingsControls").disabled, "Running simulation locks settings");
+      click("simulationPauseButton");
+      assert(field("machineSettingsControls").disabled, "Paused simulation keeps settings locked");
+      click("stopButton");
+      click("restoreMachineDefaults");
+      await Promise.resolve();
+      assert(field("travelZInput").value === "20" && field("homeZInput").value === "0" &&
+        field("homingOrderInput").value === "YXZ" && field("microsteppingInput").value === "16" &&
+        field("homeSpeedInput").value === "" && field("simulateButton").disabled, "Defaults restored and rehome required");
+    });
+  });
+}
+
 export const integrationTests = [
   ["Serial capability, secure context and picker errors", testSerial],
   ["Native image codecs, grayscale/alpha, bounds and corrupt uploads", testImages],
   ["Machine and material storage, reload and blocked writes", testPersistence],
   ["End-to-end workflow, immutable job and full export payloads", testWorkflow],
   ["Responsive layout, keyboard focus and relative assets", testResponsiveLayout],
-  ["Maximum raster/export, 100× playback and repeat interruption", testDemandingJob]
+  ["Maximum raster/export, 100× playback and repeat interruption", testDemandingJob],
+  ["Phase 2.13 settings UI, presets, persistence and G-code regression", testMechanicalSettingsInterface]
 ];

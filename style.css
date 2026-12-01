@@ -97,6 +97,11 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--blue); ou
 .warning { border-left: 3px solid #d6a85e; padding-left: 10px; }
 .two-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
 .two-columns button { min-width: 0; }
+.machine-settings-controls { border: 0; margin: 0; padding: 0; min-width: 0; }
+.machine-settings-controls fieldset { border: 1px solid #354968; border-radius: 8px; margin: 10px 0; min-width: 0; }
+.machine-settings-controls legend { padding: 0 5px; font-size: 0.9rem; }
+.machine-settings-controls details { margin-top: 10px; }
+.axis-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .stack { display: grid; gap: 9px; }
 .workspace { display: flex; flex-direction: column; gap: 14px; padding: 20px; min-width: 0; background: radial-gradient(ellipse at 50% 20%, #19243d 0%, #0b1120 75%); }
 .workspace-heading h1 { margin: 0; }

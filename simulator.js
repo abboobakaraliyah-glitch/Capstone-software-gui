@@ -1,15 +1,13 @@
-import { DEFAULT_MACHINE_SETTINGS, MACHINE_SPECIFICATIONS, validateMachineSettings } from "./config.js";
+import { AXES, AXIS_TRAVEL_SETTINGS, DEFAULT_MACHINE_SETTINGS, validateMachineSettings } from "./config.js";
 import { SIMULATION_FAULT_INPUTS, validateCommand } from "./protocol.js";
 import { getJobGeometry } from "./workspace.js";
 import { rasterPassSamples, samplePositionMm } from "./raster.js";
 
 // Arbitrary virtual coordinates and timings. These do not describe the engraver.
-const VIRTUAL_Z = Object.freeze({ minMm: 0, maxMm: 20, homeMm: 0 });
 const HOME_STEP_MS = 200;
 const TICK_MS = 40;
 const MAX_SEGMENTS_PER_TICK = 4096;
 const STATIONARY = new Set(["ready", "stopped", "completed"]);
-const AXES = ["x", "y", "z"];
 const HISTORY_LIMIT = 60;
 const FAULT_DETAILS = {
   "interlock-open": ["interlock", "The virtual enclosure door opened.", "Close the virtual door."],
@@ -99,6 +97,7 @@ export function createSimulator({
 } = {}) {
   const events = new EventTarget();
   let machine;
+  let requestedSettings;
   let connection = "disconnected";
   let machineState = "disconnected";
   let homed = false;
@@ -138,6 +137,7 @@ export function createSimulator({
     return {
       connect: connection === "disconnected",
       disconnect: connection !== "disconnected",
+      setConfiguration: !running && !paused && machineState !== "homing",
       home: permitted && (machineState === "idle" || stationary),
       jog: stationary,
       prepareJob: stationary,
@@ -165,13 +165,12 @@ export function createSimulator({
   function status(engravedSegments = emptyBatch) {
     const jobTiming = run ? timing(run, run.elapsedMs) : completedTiming;
     const telemetry = connection === "connected";
-    const limits = telemetry ? { x: machine.workspaceXmm, y: machine.workspaceYmm, z: VIRTUAL_Z.maxMm } : null;
     const limitSwitches = Object.fromEntries(AXES.map((axis) => {
       const triggered = conditionPresent(`limit-${axis}`);
       return [axis, !telemetry ? null : triggered ? "unexpected" : homingLimitAxis === axis ? "homing" : "clear"];
     }));
     const workspaceBoundaries = Object.fromEntries(AXES.map((axis) => [
-      axis, telemetry && homed ? position[axis] === 0 || position[axis] === limits[axis] : null
+      axis, telemetry && homed ? position[axis] === 0 || position[axis] === machine[AXIS_TRAVEL_SETTINGS[axis]] : null
     ]));
     return Object.freeze({
       simulated: true,
@@ -285,11 +284,11 @@ export function createSimulator({
   }
 
   function homeAxis(index) {
-    const order = MACHINE_SPECIFICATIONS.homingOrder;
+    const order = machine.homing.order;
     homingAxis = order[index];
     schedule(() => {
       homingLimitAxis = order[index].toLowerCase();
-      position[homingLimitAxis] = order[index] === "Z" ? VIRTUAL_Z.homeMm : 0;
+      position[homingLimitAxis] = machine.homing.referenceMm[homingLimitAxis];
       if (index + 1 < order.length) {
         homeAxis(index + 1);
       } else {
@@ -430,14 +429,39 @@ export function createSimulator({
           return success();
         case "getConfiguration":
           try {
-            const settings = machine ?? validateMachineSettings(getMachineSettings());
-            return success(Object.freeze({ ...settings, simulated: true, virtualZ: VIRTUAL_Z, homingOrder: MACHINE_SPECIFICATIONS.homingOrder }));
+            const requested = requestedSettings ?? validateMachineSettings(getMachineSettings());
+            const settings = machine ?? requested;
+            return success(Object.freeze({
+              ...settings, simulated: true, homingOrder: settings.homing.order,
+              virtualZ: Object.freeze({ minMm: 0, maxMm: settings.travelZmm, homeMm: settings.homing.referenceMm.z }),
+              requested, activeSimulation: machine ?? null
+            }));
           } catch (error) {
             return failure("invalid-configuration", error.message);
           }
+        case "setConfiguration": {
+          const settings = data.settings;
+          requestedSettings = settings;
+          if (!machine) return success(settings);
+          const requiresHome = AXES.some((axis) => machine[AXIS_TRAVEL_SETTINGS[axis]] !== settings[AXIS_TRAVEL_SETTINGS[axis]]) ||
+            machine.microstepping.xy !== settings.microstepping.xy ||
+            machine.homing.order.join() !== settings.homing.order.join() ||
+            AXES.some((axis) => machine.homing.referenceMm[axis] !== settings.homing.referenceMm[axis]);
+          machine = settings;
+          if (requiresHome) {
+            abandonWork();
+            homed = false;
+            position = { ...UNKNOWN_POSITION };
+            trailJob = null;
+            progress = 0;
+            if (safetyClear()) machineState = "idle";
+          }
+          publish();
+          return success(settings);
+        }
         case "connect":
           try {
-            machine = validateMachineSettings({ ...getMachineSettings(), baudRate: data.baudRate });
+            machine = validateMachineSettings({ ...(requestedSettings ?? getMachineSettings()), baudRate: data.baudRate });
           } catch (error) {
             return failure("invalid-configuration", error.message);
           }
@@ -464,8 +488,8 @@ export function createSimulator({
           return success();
         case "jog": {
           const { axis, direction, distanceMm } = data;
-          const min = axis === "z" ? VIRTUAL_Z.minMm : 0;
-          const max = axis === "z" ? VIRTUAL_Z.maxMm : machine[axis === "x" ? "workspaceXmm" : "workspaceYmm"];
+          const min = 0;
+          const max = machine[AXIS_TRAVEL_SETTINGS[axis]];
           const delta = direction * distanceMm;
           const target = position[axis] + delta;
           // Snap only arithmetic roundoff at a boundary, for example 0.2 + 0.1.
@@ -483,7 +507,7 @@ export function createSimulator({
           break;
         case "requestZPosition":
           if (!stationary || !homed) return invalidState();
-          if (data.zMm < VIRTUAL_Z.minMm || data.zMm > VIRTUAL_Z.maxMm) {
+          if (data.zMm < 0 || data.zMm > machine.travelZmm) {
             return failure("out-of-bounds", "Requested Z is outside the simulation-only range.");
           }
           position.z = data.zMm;

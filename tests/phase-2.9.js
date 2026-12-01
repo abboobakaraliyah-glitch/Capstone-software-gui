@@ -5,6 +5,8 @@ import { JOG_DISTANCES_MM, PLAYBACK_MULTIPLIERS } from "../protocol.js";
 import { calculateTargetZ, generatePrototypeGcode, processImage } from "../gcode.js";
 import { drawWorkspace, drawWorkspaceTelemetry, getJobGeometry } from "../workspace.js";
 import { integrationTests } from "./phase-2.12.js";
+import { DEFAULT_MACHINE_SETTINGS, validateMachineSettings, XY_MECHANICAL_SPECIFICATIONS } from "../config.js";
+import { fullStepsPerRevolution, requiredStepFrequencyHz, theoreticalXYCalibration, travelMmPerRevolution } from "../mechanical.js";
 
 const results = document.getElementById("results");
 const assert = (condition, message) => {
@@ -696,6 +698,79 @@ async function testButtons() {
   assert(field("connectionStatus").textContent.includes("controller disconnected"), "USB status unaffected");
 }
 
+function testMechanicalCalculations() {
+  equal(Object.values(XY_MECHANICAL_SPECIFICATIONS), [2, 20, 1.8, 200, 40], "Fixed belt-drive specifications");
+  assert(Object.isFrozen(XY_MECHANICAL_SPECIFICATIONS), "Specifications are immutable");
+  assert(fullStepsPerRevolution() === 200 && travelMmPerRevolution() === 40, "Fixed values agree with their derivations");
+  const factors = [1, 2, 4, 8, 16, 32, 64, 128, 256];
+  const stepsPerMm = [5, 10, 20, 40, 80, 160, 320, 640, 1280];
+  for (const [index, factor] of factors.entries()) {
+    const steps = stepsPerMm[index];
+    equal(theoreticalXYCalibration(factor), {
+      stepsPerRevolution: steps * 40, stepsPerMm: steps, incrementMm: 1 / steps,
+      incrementMicrometres: 1000 / steps
+    }, factor + "× calibration");
+    assert(Math.abs(requiredStepFrequencyHz(factor, 800) - steps * (800 / 60)) < 1e-8, "Engraving frequency");
+    assert(Math.abs(requiredStepFrequencyHz(factor, 2000) - steps * (2000 / 60)) < 1e-8, "Travel frequency");
+  }
+  const legacy = validateMachineSettings({ ...machine, beltPitchMm: 9, pulleyToothCount: 99,
+    fullStepsPerRevolution: 5, motorStepAngleDegrees: 9, travelMmPerRevolution: 999 });
+  assert(legacy.workspaceXmm === 30 && legacy.travelZmm === 20 && legacy.microstepping.xy === 16 &&
+    !("z" in legacy.microstepping) && !Object.keys(XY_MECHANICAL_SPECIFICATIONS).some((key) => key in legacy),
+    "Legacy settings are retained without fixed overrides or Z calibration");
+}
+
+async function testMechanicalController() {
+  const { clock, ok, fail, status, home, start } = fixture();
+  const settings = { ...DEFAULT_MACHINE_SETTINGS, ...machine };
+  const configure = (overrides = {}) => ({ settings: { ...settings, ...overrides } });
+  const invalid = [
+    { travelZmm: Infinity }, { workspaceYmm: 0 }, { microstepping: { xy: 3 } },
+    { homing: { ...settings.homing, order: ["X", "X", "Z"] } },
+    { homing: { ...settings.homing, referenceMm: { x: 31, y: 0, z: 0 } } },
+    { homing: { ...settings.homing, speedMmPerMinute: -1 } }
+  ];
+  for (const entry of invalid) await fail("setConfiguration", configure(entry), "invalid-configuration");
+  await ok("connect", { baudRate });
+  await home();
+  await start();
+  const duration = (await status()).jobTiming.durationMs;
+  const finer = configure({ microstepping: { xy: 256 } });
+  await fail("setConfiguration", finer);
+  await ok("pauseJob");
+  await fail("setConfiguration", finer);
+  await ok("stopJob");
+  await ok("setConfiguration", finer);
+  assert(!(await status()).homed, "Microstepping change requires rehoming");
+  await home();
+  await start();
+  assert((await status()).jobTiming.durationMs === duration, "Microstepping leaves job duration unchanged");
+  await ok("stopJob");
+
+  const limited = configure({ workspaceXmm: 8, workspaceYmm: 6, travelZmm: 3, homing: {
+    ...settings.homing, order: ["Z", "X", "Y"], referenceMm: { x: 7, y: 6, z: 2 }
+  } });
+  await ok("setConfiguration", limited);
+  assert(!(await status()).homed, "Travel and home changes invalidate homing");
+  assert((await ok("getConfiguration")).activeSimulation.travelZmm === 3, "Active simulator has the new Z limit");
+  await ok("home");
+  await fail("setConfiguration", finer);
+  for (const axis of ["Z", "X", "Y"]) {
+    assert((await status()).homingAxis === axis, "Configured homing order");
+    clock.step();
+  }
+  clock.step();
+  equal((await status()).positionMm, { x: 7, y: 6, z: 2 }, "Configured home position");
+  for (const axis of ["x", "z"]) await ok("jog", { axis, direction: 1, distanceMm: 1 });
+  for (const axis of ["x", "y", "z"]) await fail("jog", { axis, direction: 1, distanceMm: 1 }, "out-of-bounds");
+  equal((await status()).workspaceBoundaries, { x: true, y: true, z: true }, "All three upper boundaries reported");
+  await fail("requestZPosition", { zMm: 4 }, "out-of-bounds");
+  await fail("prepareJob", { jobId: "raster" }, "invalid-job");
+  const usb = createUsbController({ pickPort: () => { throw new Error("Unexpected physical inspection"); } });
+  assert((await usb.execute({ operation: "setConfiguration", payload: finer })).code === "unsupported",
+    "Mechanical settings cannot be applied through USB");
+}
+
 const groups = [
     ["Controller operations, bounds, recovery and stale timers", testOperations],
     ["Playback duration, path, G-code and high-speed cancellation", testPlayback],
@@ -704,7 +779,9 @@ const groups = [
     ["Safety latches, telemetry, recovery and cancellation at all playback speeds", testSafetyFaults],
     ["Image processing, workspace, focus and USB regression checks", testPreviousFeatures],
     ["Machine operation controls in the actual application", testButtons],
-    ...integrationTests
+    ...integrationTests,
+    ["Phase 2.13 fixed specifications and all microstepping calculations", testMechanicalCalculations],
+    ["Phase 2.13 controller settings, axis limits and motion restrictions", testMechanicalController]
 ];
 let passed = 0;
 let failed = 0;

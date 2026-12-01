@@ -97,18 +97,62 @@
 
         <section class="panel">
           <h2>Machine Settings</h2>
-          <p class="hint" id="machineSettingsHint">Workspace dimensions are software limits for job sizing. Physical travel limits remain unverified. The requested baud rate is saved for reference. Hardware communication is disabled.</p>
+          <p class="hint" id="machineSettingsHint">Travel limits start at zero and apply to simulation. Physical limits remain unverified.</p>
           <form id="machineSettingsForm" aria-describedby="machineSettingsHint" novalidate>
-            <div class="two-columns">
-              <div><label for="workspaceXInput">X workspace (mm)</label><input id="workspaceXInput" type="number" step="any" required></div>
-              <div><label for="workspaceYInput">Y workspace (mm)</label><input id="workspaceYInput" type="number" step="any" required></div>
-            </div>
-            <label for="baudRateInput">Requested baud rate</label>
-            <input id="baudRateInput" type="number" step="1" required>
-            <div class="two-columns">
-              <button type="submit">Save settings</button>
-              <button id="restoreMachineDefaults" type="button">Restore defaults</button>
-            </div>
+            <fieldset id="machineSettingsControls" class="machine-settings-controls">
+              <fieldset>
+                <legend>Simulation travel limits</legend>
+                <div class="axis-fields">
+                  <div><label for="workspaceXInput">X (mm)</label><input id="workspaceXInput" type="number" step="any" required></div>
+                  <div><label for="workspaceYInput">Y (mm)</label><input id="workspaceYInput" type="number" step="any" required></div>
+                  <div><label for="travelZInput">Z (mm)</label><input id="travelZInput" type="number" step="any" required></div>
+                </div>
+              </fieldset>
+              <fieldset id="motorSettings">
+                <legend>Motor configuration</legend>
+                <label for="engravingModeInput">Engraving mode</label>
+                <select id="engravingModeInput">
+                  <option value="fast">Fast</option>
+                  <option value="balanced">Balanced</option>
+                  <option value="fine">Fine</option>
+                  <option value="ultra-fine">Ultra-fine</option>
+                  <option value="custom">Custom</option>
+                </select>
+                <label for="microsteppingInput">XY microstepping</label>
+                <select id="microsteppingInput"></select>
+                <p class="hint">Higher microstepping gives finer theoretical positioning increments and needs more pulses at the same speed. Presets are provisional. Physical calibration is pending.</p>
+              </fieldset>
+              <fieldset>
+                <legend>Homing</legend>
+                <label for="homingOrderInput">Simulated axis order</label>
+                <select id="homingOrderInput">
+                  <option>XYZ</option><option>XZY</option><option>YXZ</option>
+                  <option>YZX</option><option>ZXY</option><option>ZYX</option>
+                </select>
+                <div class="axis-fields">
+                  <div><label for="homeXInput">X reference (mm)</label><input id="homeXInput" type="number" step="any" required></div>
+                  <div><label for="homeYInput">Y reference (mm)</label><input id="homeYInput" type="number" step="any" required></div>
+                  <div><label for="homeZInput">Z reference (mm)</label><input id="homeZInput" type="number" step="any" required></div>
+                </div>
+                <details>
+                  <summary>Future hardware references</summary>
+                  <p class="hint">Direction and speed are saved for reference. Simulated homing uses fixed timing.</p>
+                  <div class="axis-fields">
+                    <div><label for="homeDirectionXInput">X direction</label><select id="homeDirectionXInput"></select></div>
+                    <div><label for="homeDirectionYInput">Y direction</label><select id="homeDirectionYInput"></select></div>
+                    <div><label for="homeDirectionZInput">Z direction</label><select id="homeDirectionZInput"></select></div>
+                  </div>
+                  <label for="homeSpeedInput">Optional homing speed (mm/min)</label>
+                  <input id="homeSpeedInput" type="number" step="any">
+                </details>
+              </fieldset>
+              <label for="baudRateInput">Requested baud rate</label>
+              <input id="baudRateInput" type="number" step="1" required>
+              <div class="two-columns">
+                <button type="submit">Save settings</button>
+                <button id="restoreMachineDefaults" type="button">Restore defaults</button>
+              </div>
+            </fieldset>
             <p id="machineSettingsStatus" class="hint" role="status"></p>
           </form>
         </section>

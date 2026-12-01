@@ -3,7 +3,7 @@
  * { operation, ok: true, data } or { operation, ok: false, code, message }.
  * These names and objects are JavaScript API details, independent of firmware.
  */
-import { isValidBaudRate } from "./config.js";
+import { isValidBaudRate, validateMachineSettings } from "./config.js";
 
 const positive = (value) => Number.isFinite(value) && value > 0;
 export const JOG_DISTANCES_MM = Object.freeze([0.1, 1, 5, 10]);
@@ -16,6 +16,7 @@ const operationPayloads = {
   connect: { baudRate: isValidBaudRate },
   disconnect: {},
   getConfiguration: {},
+  setConfiguration: { settings: isRecord },
   home: {},
   jog: {
     axis: (value) => ["x", "y", "z"].includes(value),
@@ -62,7 +63,14 @@ export function validateCommand(command) {
       keys.some((key) => !Object.hasOwn(payload, key) || !fields[key](payload[key]))) {
     return { operation, ok: false, code: "invalid-payload", message: `Invalid payload for ${operation}.` };
   }
-  return { operation, ok: true, data: { ...payload } };
+  try {
+    const data = operation === "setConfiguration"
+      ? { settings: validateMachineSettings(payload.settings) }
+      : { ...payload };
+    return { operation, ok: true, data };
+  } catch (error) {
+    return { operation, ok: false, code: "invalid-configuration", message: error.message };
+  }
 }
 
 // A future codec can translate semantic objects to/from transport bytes for
